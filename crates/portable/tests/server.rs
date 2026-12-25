@@ -1,0 +1,327 @@
+//! Drives the real binary over real HTTP.
+
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    path::Path,
+    process::{Child, Command, Stdio},
+};
+
+struct Server {
+    home: tempfile::TempDir,
+    process: Child,
+    port: u16,
+}
+
+fn command(home: &Path) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_portable"));
+    c.env("PORTABLE_HOME", home)
+        .env("PORTABLE_PASSPHRASE", "test passphrase");
+    c
+}
+
+impl Server {
+    fn start() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let mut process = command(home.path())
+            .args(["serve", "--port", "0"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(process.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let port = line
+            .trim()
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .expect(&line);
+        Self {
+            home,
+            process,
+            port,
+        }
+    }
+
+    fn cli(&self, args: &[&str]) -> Result<Value, String> {
+        // A proxy setting must not capture local traffic.
+        let out = command(self.home.path())
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("ALL_PROXY", "http://127.0.0.1:1")
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        if out.status.success() {
+            Ok(serde_json::from_slice(&out.stdout).unwrap())
+        } else {
+            Err(String::from_utf8(out.stderr).unwrap())
+        }
+    }
+
+    fn token(&self, name: &str, extra: &[&str]) -> String {
+        let client = self
+            .cli(&[&["client", "add", name], extra].concat())
+            .unwrap();
+        client["token"].as_str().unwrap().into()
+    }
+
+    /// Raw HTTP, so tests control every header.
+    fn post(&self, path: &str, headers: &[(&str, &str)], body: &Value) -> (u16, String) {
+        let body = body.to_string();
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        let mut head = format!(
+            "POST {path} HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n\
+            Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n",
+            body.len()
+        );
+        if !headers.iter().any(|(k, _)| *k == "Host") {
+            head += &format!("Host: 127.0.0.1:{}\r\n", self.port);
+        }
+        for (k, v) in headers {
+            head += &format!("{k}: {v}\r\n");
+        }
+        stream
+            .write_all(format!("{head}\r\n{body}").as_bytes())
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        (head[9..12].parse().unwrap(), body.into())
+    }
+
+    fn mcp(&self, token: &str, method: &str, params: Value) -> Value {
+        let auth = format!("Bearer {token}");
+        let headers = [
+            ("Authorization", auth.as_str()),
+            ("MCP-Protocol-Version", "2025-11-25"),
+        ];
+        let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let (status, body) = self.post("/mcp", &headers, &request);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}"))
+    }
+
+    fn tool(&self, token: &str, name: &str, arguments: Value) -> Value {
+        self.mcp(
+            token,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )["result"]
+            .clone()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+fn initialize() -> Value {
+    json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } })
+}
+
+#[test]
+fn one_agent_saves_another_recalls() {
+    let s = Server::start();
+    let (a, b) = (s.token("Agent A", &[]), s.token("Agent B", &[]));
+    let saved = s.tool(
+        &a,
+        "memory_create",
+        json!({
+        "title": "Tea", "summary": "How the user takes tea", "body": "Oolong, no milk." }),
+    );
+    assert_eq!(saved["isError"], false, "{saved}");
+
+    let index = s.tool(&b, "memory_open", json!({}));
+    let id = &index["structuredContent"]["memories"][0]["id"];
+    let read = s.tool(&b, "memory_read", json!({ "id": id }));
+    assert_eq!(read["structuredContent"]["body"], "Oolong, no milk.");
+    assert_eq!(read["structuredContent"]["updated_by"], "Agent A");
+
+    let hello = s.mcp(&b, "initialize", initialize());
+    let instructions = hello["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("How the user takes tea"));
+
+    // The same memory through the CLI.
+    let found = s.cli(&["memory", "search", "oolong"]).unwrap();
+    assert_eq!(&found["results"][0]["id"], id);
+}
+
+#[test]
+fn current_protocol_discovery() {
+    let s = Server::start();
+    let auth = format!("Bearer {}", s.token("A", &[]));
+    let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": { "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "t", "version": "1" } } } });
+    let (status, body) = s.post(
+        "/mcp",
+        &[
+            ("Authorization", &auth),
+            ("Mcp-Method", "server/discover"),
+            ("MCP-Protocol-Version", "2026-07-28"),
+        ],
+        &request,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("2026-07-28") && body.contains("memory_open"),
+        "{body}"
+    );
+}
+
+#[test]
+fn instructions_stay_within_client_limits() {
+    let s = Server::start();
+    let a = s.token("A", &[]);
+    for n in 0..30 {
+        s.tool(
+            &a,
+            "memory_create",
+            json!({ "title": format!("Note {n}"), "summary": "é".repeat(290), "body": "x" }),
+        );
+    }
+    let hello = s.mcp(&a, "initialize", initialize());
+    let length = hello["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .chars()
+        .count();
+    assert!((3000..=4000).contains(&length), "{length}");
+}
+
+#[test]
+fn strangers_are_turned_away() {
+    let s = Server::start();
+    let token = s.token("A", &[]);
+    let auth = format!("Bearer {token}");
+    let ok = ("Authorization", auth.as_str());
+    for path in ["/mcp", "/api/v1/memory/open", "/nonexistent"] {
+        let status = |headers: &[(&str, &str)]| s.post(path, headers, &json!({})).0;
+        assert_eq!(status(&[]), 401, "{path}: no token");
+        assert_eq!(
+            status(&[("Authorization", "Bearer ptbl_guess")]),
+            401,
+            "{path}: bad token"
+        );
+        assert_eq!(
+            status(&[ok, ("Host", "evil.example")]),
+            403,
+            "{path}: rebinding"
+        );
+        assert_eq!(
+            status(&[ok, ("Origin", "https://evil.example")]),
+            403,
+            "{path}: website"
+        );
+        assert_eq!(
+            status(&[ok, ("Origin", "null")]),
+            403,
+            "{path}: opaque origin"
+        );
+    }
+    assert_eq!(s.post("/api/v1/memory/open", &[ok], &json!({})).0, 200);
+    let id = s.cli(&["client", "list"]).unwrap()["clients"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    s.cli(&["client", "revoke", &id]).unwrap();
+    assert_eq!(
+        s.post("/api/v1/memory/open", &[ok], &json!({})).0,
+        401,
+        "revoked"
+    );
+}
+
+#[test]
+fn agents_get_only_their_tools() {
+    let s = Server::start();
+    let names = |token: &str| -> Vec<String> {
+        s.mcp(token, "tools/list", json!({}))["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().into())
+            .collect()
+    };
+    let (full, reader) = (s.token("Full", &[]), s.token("Reader", &["--read-only"]));
+    assert_eq!(
+        names(&full),
+        [
+            "memory_open",
+            "memory_search",
+            "memory_read",
+            "memory_create",
+            "memory_update",
+            "memory_delete"
+        ]
+    );
+    assert_eq!(
+        names(&reader),
+        ["memory_open", "memory_search", "memory_read"]
+    );
+    let denied = s.tool(
+        &reader,
+        "memory_create",
+        json!({ "title": "a", "summary": "b", "body": "c" }),
+    );
+    assert_eq!(denied["isError"], true);
+    let auth = format!("Bearer {full}");
+    let (status, _) = s.post(
+        "/api/v1/client/create",
+        &[("Authorization", &auth)],
+        &json!({ "name": "x" }),
+    );
+    assert_eq!(status, 403, "agents must not mint tokens");
+}
+
+#[test]
+fn conflicts_return_the_current_version() {
+    let s = Server::start();
+    let a = s.token("A", &[]);
+    let m = s.tool(
+        &a,
+        "memory_create",
+        json!({ "title": "t", "summary": "s", "body": "one" }),
+    )["structuredContent"]
+        .clone();
+    let edit = |body| {
+        s.tool(
+            &a,
+            "memory_update",
+            json!({ "id": m["id"], "base_revision": m["revision"], "body": body }),
+        )
+    };
+    assert_eq!(edit("two")["isError"], false);
+    let conflict = edit("three");
+    assert_eq!(conflict["isError"], true);
+    assert_eq!(
+        conflict["structuredContent"]["error"]["current"]["body"],
+        "two"
+    );
+}
+
+#[test]
+fn only_one_server_and_private_files() {
+    let s = Server::start();
+    let second = command(s.home.path())
+        .args(["serve", "--port", "0"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&second.stderr).contains("already running"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| p.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&s.home.path().canonicalize().unwrap()), 0o700);
+        assert_eq!(mode(&s.home.path().join("runtime.json")), 0o600);
+    }
+}

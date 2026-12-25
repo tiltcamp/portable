@@ -1,0 +1,30 @@
+[tools]
+rust = { version = "1.101.0", components = "clippy,rustfmt" }
+
+[tasks.build]
+description = "Build the release binary"
+run = "cargo build --release"
+
+[tasks.serve]
+description = "Run the server from source"
+run = "cargo run -- serve"
+
+[tasks.test]
+description = "Run the tests"
+run = "cargo test"
+
+[tasks."test:keychain"]
+description = "Test against the real OS keychain"
+run = "cargo test -p portable --bin portable -- --ignored"
+
+[tasks.lint]
+description = "Check formatting and lints"
+run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings"]
+
+[tasks.fmt]
+description = "Format the code"
+run = "cargo fmt"
+
+[tasks.check]
+description = "Everything that should pass before a commit"
+depends = ["lint", "test"]

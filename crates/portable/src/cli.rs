@@ -1,0 +1,392 @@
+//! The command line: a client of the server's HTTP API.
+
+use crate::{runtime::Runtime, server, vault};
+use anyhow::{Context, Result, bail};
+use clap::{Args, Parser, Subcommand};
+use serde_json::{Value, json};
+use std::{io::Read, process::Command as Process};
+
+/// PORT on a phone keypad.
+const DEFAULT_PORT: u16 = 7678;
+
+#[derive(Parser)]
+#[command(
+    name = "portable",
+    version,
+    about = "Your memory, shared by every AI app you use"
+)]
+struct Cli {
+    /// Print the raw JSON result
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the server
+    Serve {
+        #[arg(long, default_value_t = DEFAULT_PORT)]
+        port: u16,
+    },
+    /// Check that the server is running
+    Status,
+    /// Read and change memories
+    #[command(subcommand)]
+    Memory(Memory),
+    /// Manage the AI apps that can connect
+    #[command(subcommand)]
+    Client(Client),
+}
+
+#[derive(Args)]
+struct Project {
+    /// Git remote or name; `.` means the current directory's project
+    #[arg(long)]
+    project: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum Memory {
+    /// Show the index of what is known
+    Open(Project),
+    /// Search the full text
+    Search {
+        query: String,
+        #[command(flatten)]
+        project: Project,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Show one memory
+    Read { id: String },
+    /// Save a new memory
+    Create {
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        summary: String,
+        /// Markdown text; `-` reads standard input
+        #[arg(long)]
+        body: String,
+        #[command(flatten)]
+        project: Project,
+    },
+    /// Change a memory; anything left out stays the same
+    Update {
+        id: String,
+        /// The revision you last read
+        #[arg(long)]
+        base_revision: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        summary: Option<String>,
+        /// Markdown text; `-` reads standard input
+        #[arg(long)]
+        body: Option<String>,
+        #[command(flatten)]
+        project: Project,
+    },
+    /// Remove a memory (undo with `restore`)
+    Delete {
+        id: String,
+        #[arg(long)]
+        base_revision: String,
+    },
+    /// List every version of a memory
+    History { id: String },
+    /// Bring back an earlier version
+    Restore { id: String, revision: String },
+}
+
+#[derive(Subcommand)]
+enum Client {
+    /// Register an app and print its access token once
+    Add {
+        name: String,
+        #[arg(long)]
+        read_only: bool,
+    },
+    /// List registered apps
+    List,
+    /// Disable an app's token
+    Revoke { id: String },
+}
+
+pub fn run() -> Result<()> {
+    let cli = Cli::parse();
+    let home = vault::home()?;
+    let (operation, input) = match cli.command {
+        Command::Serve { port } => return server::serve(&home, port),
+        Command::Status => {
+            let api = Api::connect(Runtime::load(&home)?);
+            let status = api.status()?;
+            if cli.json {
+                println!("{status}");
+            } else {
+                println!(
+                    "Portable {} is running at {}",
+                    text(&status, "version"),
+                    api.base
+                );
+            }
+            return Ok(());
+        }
+        Command::Memory(m) => m.into_request()?,
+        Command::Client(c) => c.into_request(),
+    };
+    let api = Api::connect(Runtime::load(&home)?);
+    let result = api.call(operation, input)?;
+    if cli.json {
+        println!("{result}");
+    } else {
+        show(operation, &result, &api.base);
+    }
+    Ok(())
+}
+
+impl Memory {
+    fn into_request(self) -> Result<(&'static str, Value)> {
+        Ok(match self {
+            Memory::Open(p) => ("memory/open", json!({ "project": p.resolve()? })),
+            Memory::Search {
+                query,
+                project,
+                limit,
+            } => (
+                "memory/search",
+                json!({ "query": query, "project": project.resolve()?, "limit": limit }),
+            ),
+            Memory::Read { id } => ("memory/read", json!({ "id": id })),
+            Memory::Create {
+                title,
+                summary,
+                body,
+                project,
+            } => (
+                "memory/create",
+                json!({ "title": title, "summary": summary, "body": stdin_or(body)?,
+                        "project": project.resolve()? }),
+            ),
+            Memory::Update {
+                id,
+                base_revision,
+                title,
+                summary,
+                body,
+                project,
+            } => (
+                "memory/update",
+                json!({ "id": id, "base_revision": base_revision, "title": title,
+                        "summary": summary, "body": body.map(stdin_or).transpose()?,
+                        "project": project.resolve()? }),
+            ),
+            Memory::Delete { id, base_revision } => (
+                "memory/delete",
+                json!({ "id": id, "base_revision": base_revision }),
+            ),
+            Memory::History { id } => ("memory/history", json!({ "id": id })),
+            Memory::Restore { id, revision } => {
+                ("memory/restore", json!({ "id": id, "revision": revision }))
+            }
+        })
+    }
+}
+
+impl Client {
+    fn into_request(self) -> (&'static str, Value) {
+        match self {
+            Client::Add { name, read_only } => (
+                "client/create",
+                json!({ "name": name, "read_only": read_only }),
+            ),
+            Client::List => ("client/list", json!({})),
+            Client::Revoke { id } => ("client/revoke", json!({ "id": id })),
+        }
+    }
+}
+
+impl Project {
+    fn resolve(self) -> Result<Option<String>> {
+        if self.project.as_deref() != Some(".") {
+            return Ok(self.project);
+        }
+        let git = |args: &[&str]| {
+            let out = Process::new("git").args(args).output().ok()?;
+            let line = String::from_utf8(out.stdout).ok()?.trim().to_string();
+            (out.status.success() && !line.is_empty()).then_some(line)
+        };
+        if let Some(remote) = git(&["remote", "get-url", "origin"]) {
+            return Ok(Some(remote));
+        }
+        let root = match git(&["rev-parse", "--show-toplevel"]) {
+            Some(root) => root.into(),
+            None => std::env::current_dir()?,
+        };
+        let name = root
+            .file_name()
+            .context("this directory has no name to use as a project")?;
+        Ok(Some(name.to_string_lossy().into_owned()))
+    }
+}
+
+fn stdin_or(body: String) -> Result<String> {
+    if body != "-" {
+        return Ok(body);
+    }
+    let mut text = String::new();
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .context("reading standard input")?;
+    Ok(text)
+}
+
+struct Api {
+    agent: ureq::Agent,
+    base: String,
+    authorization: String,
+}
+
+impl Api {
+    fn connect(runtime: Runtime) -> Self {
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            // Never let HTTP_PROXY route the owner token off this machine.
+            .proxy(None)
+            .max_redirects(0)
+            .build()
+            .into();
+        Self {
+            agent,
+            base: format!("http://127.0.0.1:{}", runtime.port),
+            authorization: format!("Bearer {}", runtime.owner_token),
+        }
+    }
+
+    fn status(&self) -> Result<Value> {
+        let request = self.agent.get(format!("{}/api/v1/status", self.base));
+        Self::finish(request.header("Authorization", &self.authorization).call())
+    }
+
+    fn call(&self, operation: &str, input: Value) -> Result<Value> {
+        let request = self.agent.post(format!("{}/api/v1/{operation}", self.base));
+        Self::finish(
+            request
+                .header("Authorization", &self.authorization)
+                .send_json(input),
+        )
+    }
+
+    fn finish(response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value> {
+        let mut response =
+            response.context("Portable isn't responding; start it with `portable serve`")?;
+        let body: Value = response
+            .body_mut()
+            .read_json()
+            .context("unexpected response")?;
+        if response.status().is_success() {
+            return Ok(body);
+        }
+        match body["error"]["current"]["revision"].as_str() {
+            Some(current) => bail!(
+                "{} (current revision: {current})",
+                text(&body["error"], "message")
+            ),
+            None => bail!("{}", text(&body["error"], "message")),
+        }
+    }
+}
+
+fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+    value[field].as_str().unwrap_or("-")
+}
+
+fn items<'a>(value: &'a Value, field: &str) -> &'a [Value] {
+    value[field]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+fn show(operation: &str, result: &Value, base: &str) {
+    let entry = |m: &Value| {
+        let project = m["project"]
+            .as_str()
+            .map(|p| format!("  [{p}]"))
+            .unwrap_or_default();
+        println!(
+            "{}  {}{project}\n    {}",
+            text(m, "id"),
+            text(m, "title"),
+            text(m, "summary")
+        );
+    };
+    match operation {
+        "memory/open" => {
+            items(result, "memories").iter().for_each(entry);
+            match (items(result, "memories").len(), result["omitted"].as_u64()) {
+                (0, _) => println!("Nothing remembered yet."),
+                (_, Some(n)) if n > 0 => println!("…and {n} more; use search to find them."),
+                _ => {}
+            }
+        }
+        "memory/search" => {
+            items(result, "results").iter().for_each(entry);
+            if items(result, "results").is_empty() {
+                println!("No matches.");
+            }
+        }
+        "memory/history" => {
+            for r in items(result, "revisions") {
+                let deleted = if r["deleted"] == true {
+                    "  (deleted)"
+                } else {
+                    ""
+                };
+                println!(
+                    "{}  {}  {}  {}{deleted}",
+                    text(r, "revision"),
+                    text(r, "created_at"),
+                    text(r, "written_by"),
+                    text(r, "title")
+                );
+            }
+        }
+        "memory/delete" => println!("Deleted. Undo with `portable memory restore`."),
+        "client/list" => {
+            for c in items(result, "clients") {
+                let state = if c["revoked_at"].is_null() {
+                    text(c, "last_used_at")
+                } else {
+                    "revoked"
+                };
+                println!("{}  {}  last used: {state}", text(c, "id"), text(c, "name"));
+            }
+        }
+        "client/revoke" => println!("Revoked."),
+        "client/create" => {
+            let token = text(result, "token");
+            println!(
+                "Registered {}. This token is shown only once:\n\n  {token}\n\n\
+                 Claude Code:\n  claude mcp add --scope user --transport http portable {base}/mcp \
+                 --header \"Authorization: Bearer {token}\"\n\n\
+                 Codex (needs PORTABLE_TOKEN set to the token wherever Codex runs):\n  \
+                 codex mcp add portable --url {base}/mcp --bearer-token-env-var PORTABLE_TOKEN",
+                text(result, "name")
+            );
+        }
+        // One whole memory.
+        _ => {
+            entry(result);
+            println!(
+                "    revision {}, by {} at {}\n\n{}",
+                text(result, "revision"),
+                text(result, "updated_by"),
+                text(result, "updated_at"),
+                text(result, "body")
+            );
+        }
+    }
+}
