@@ -185,6 +185,7 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow<Wry>> {
         .title("Portable")
         .inner_size(1180.0, 780.0)
         .min_inner_size(420.0, 480.0)
+        .prevent_overflow()
         // Tells the page it is here rather than in a browser. Nothing more.
         .initialization_script("window.portableApp = true;")
         .on_navigation(move |url| allow(&visiting, url))
