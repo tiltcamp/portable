@@ -77,7 +77,7 @@ impl Service {
         }
         let passphrase_file = passphrase_file.map(std::path::absolute).transpose()?;
         if self.installed() {
-            platform::unregister(self)?;
+            platform::stop(self)?;
         }
         {
             let _lock = runtime::lock(&self.home)
@@ -309,15 +309,15 @@ mod platform {
             .collect();
         let path = plist(service)?;
         std::fs::create_dir_all(path.parent().unwrap())?;
-        std::fs::write(
-            &path,
-            format!(
-                r#"<?xml version="1.0" encoding="UTF-8"?>
+        let contents = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>Label</key>
   <string>{}</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <string>com.github.tiltcamp.portable.desktop</string>
   <key>ProgramArguments</key>
   <array>
 {command}  </array>
@@ -331,13 +331,16 @@ mod platform {
 </dict>
 </plist>
 "#,
-                xml(&service.label)
-            ),
-        )?;
+            xml(&service.label)
+        );
+        // macOS notifies the user of each new file here, so an upgrade keeps it.
+        if std::fs::read_to_string(&path).ok().as_ref() != Some(&contents) {
+            std::fs::write(&path, contents)?;
+        }
         run("launchctl", &["bootstrap", &domain(service)?, utf8(&path)?])
     }
 
-    pub fn unregister(service: &Service) -> Result<()> {
+    pub fn stop(service: &Service) -> Result<()> {
         let target = format!("{}/{}", domain(service)?, service.label);
         if loaded(&target) {
             run("launchctl", &["bootout", &target])?;
@@ -347,6 +350,11 @@ mod platform {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
+        Ok(())
+    }
+
+    pub fn unregister(service: &Service) -> Result<()> {
+        stop(service)?;
         Ok(std::fs::remove_file(plist(service)?)?)
     }
 }
@@ -396,6 +404,8 @@ mod platform {
             .context("this needs systemd; without it, start `portable serve` your own way")?;
         run("systemctl", &["--user", "enable", "--now", &service.label])
     }
+
+    pub use self::unregister as stop;
 
     pub fn unregister(service: &Service) -> Result<()> {
         run("systemctl", &["--user", "disable", "--now", &service.label])?;
@@ -457,6 +467,8 @@ mod platform {
         run("schtasks", &["/Run", "/TN", &service.label])
     }
 
+    pub use self::unregister as stop;
+
     pub fn unregister(service: &Service) -> Result<()> {
         // Windows can ignore a request to stop a task that has only just
         // started, and the process outlives the request by a moment. Its lock
@@ -484,6 +496,8 @@ mod platform {
     pub fn register(_: &Service, _: &[String]) -> Result<()> {
         bail!("background services aren't supported on this system; use `portable serve`")
     }
+    pub use self::unregister as stop;
+
     pub fn unregister(_: &Service) -> Result<()> {
         Ok(())
     }
