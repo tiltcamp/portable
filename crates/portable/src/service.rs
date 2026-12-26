@@ -17,6 +17,9 @@ use std::{
 const NAME: &str = "com.github.tiltcamp.portable";
 const LAST_ERROR: &str = "last-error.txt";
 const CHOICES: &str = "service.json";
+/// During an upgrade, everything needed to undo it. It never outlives a
+/// successful one, or erased memories would live on in it.
+const SAVED: &str = "before-upgrade";
 
 /// How it was installed, so that upgrading keeps it that way.
 #[derive(Default, Serialize, Deserialize)]
@@ -68,27 +71,62 @@ impl Service {
             .and_then(|raw| serde_json::from_slice(&raw).ok())
             .unwrap_or_default();
         let port = port.or(last.port).unwrap_or(crate::cli::DEFAULT_PORT);
-        let passphrase_file = passphrase_file.or(last.passphrase_file);
+        let passphrase_file = passphrase_file.or(last.passphrase_file.clone());
         if passphrase_file.is_none() && std::env::var_os("PORTABLE_PASSPHRASE").is_some() {
             bail!(
                 "a background service can't see PORTABLE_PASSPHRASE; put the passphrase in a \
                  file only you can read and pass --passphrase-file"
             );
         }
-        let passphrase_file = passphrase_file.map(std::path::absolute).transpose()?;
-        if self.installed() {
+        let chosen = Choices {
+            port: Some(port),
+            passphrase_file: passphrase_file.map(std::path::absolute).transpose()?,
+        };
+        let installed = self.installed();
+        if installed {
             platform::stop(self)?;
         }
+        if let Err(problem) = self.replace(&chosen, installed) {
+            // Don't leave something broken retrying forever.
+            if !installed {
+                let _ = platform::unregister(self);
+                return Err(problem);
+            }
+            if let Err(e) = self.go_back(&last) {
+                let _ = platform::unregister(self);
+                bail!("{problem:#}\nGoing back to the version you had failed too: {e:#}");
+            }
+            bail!("{problem:#}\nNothing was changed: the version you had is running again.");
+        }
+        self.forget_saved();
+        std::fs::write(&choices, serde_json::to_vec(&chosen)?)?;
+        Ok(port)
+    }
+
+    /// Puts this version in place and starts it. The service must be stopped.
+    fn replace(&self, choices: &Choices, save: bool) -> Result<()> {
         {
             let _lock = runtime::lock(&self.home)
                 .context("stop the Portable server running in another window first")?;
+            // Left by an upgrade that was cut short, and about an older state.
+            self.forget_saved();
+            if save {
+                self.save().context("saving a copy to go back to")?;
+            }
             // Surfaces key problems here, where someone is around to read them.
-            vault::open_store(&self.home, passphrase_file.as_deref())?;
-            self.copy_binary()?;
-            Runtime::remove(&self.home);
-            let _ = std::fs::remove_file(self.home.join(LAST_ERROR));
+            vault::open_store(&self.home, choices.passphrase_file.as_deref())?;
+            let current = std::env::current_exe()?.canonicalize()?;
+            if !self.binary.canonicalize().is_ok_and(|b| b == current) {
+                self.swap_in(&current)?;
+            }
         }
+        self.start(choices)
+    }
 
+    fn start(&self, choices: &Choices) -> Result<()> {
+        Runtime::remove(&self.home);
+        let _ = std::fs::remove_file(self.home.join(LAST_ERROR));
+        let port = choices.port.unwrap_or(crate::cli::DEFAULT_PORT);
         let mut arguments = vec![
             "serve".into(),
             "--service".into(),
@@ -96,21 +134,72 @@ impl Service {
             port.to_string(),
         ];
         arguments.extend(["--home".into(), utf8(&self.home)?.into()]);
-        if let Some(file) = &passphrase_file {
+        if let Some(file) = &choices.passphrase_file {
             arguments.extend(["--passphrase-file".into(), utf8(file)?.into()]);
         }
-        let started = platform::register(self, &arguments).and_then(|()| self.wait_until_ready());
-        if started.is_err() {
-            // Don't leave something broken retrying forever.
-            let _ = platform::unregister(self);
+        platform::register(self, &arguments)?;
+        self.wait_until_ready()
+    }
+
+    /// Copies the program and the database, which stays encrypted. Nothing may
+    /// be using them.
+    fn save(&self) -> Result<()> {
+        let staged = self.home.join(SAVED).with_added_extension("new");
+        let _ = std::fs::remove_dir_all(&staged);
+        std::fs::create_dir(&staged)?;
+        for file in vault::DATABASE {
+            copy_if_present(&self.home.join(file), &staged.join(file))?;
         }
-        started?;
-        let chosen = Choices {
-            port: Some(port),
-            passphrase_file,
-        };
-        std::fs::write(&choices, serde_json::to_vec(&chosen)?)?;
-        Ok(port)
+        copy_if_present(&self.binary, &staged.join("program"))?;
+        // Under its real name, it is known to be complete.
+        Ok(std::fs::rename(staged, self.home.join(SAVED))?)
+    }
+
+    /// Undoes `replace`, however far it got.
+    fn go_back(&self, choices: &Choices) -> Result<()> {
+        // It may have failed before there was anything to stop.
+        let _ = platform::stop(self);
+        {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let _lock = loop {
+                match runtime::lock(&self.home) {
+                    Err(_) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    lock => break lock?,
+                }
+            };
+            self.restore()?;
+        }
+        self.start(choices)?;
+        self.forget_saved();
+        Ok(())
+    }
+
+    fn restore(&self) -> Result<()> {
+        let saved = self.home.join(SAVED);
+        if !saved.exists() {
+            return Ok(());
+        }
+        // All of them, as a leftover log would be replayed into the old file.
+        for file in vault::DATABASE {
+            match std::fs::remove_file(self.home.join(file)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        for file in vault::DATABASE {
+            copy_if_present(&saved.join(file), &self.home.join(file))?;
+        }
+        let program = saved.join("program");
+        if program.exists() {
+            self.swap_in(&program)?;
+        }
+        Ok(())
+    }
+
+    pub fn forget_saved(&self) {
+        let _ = std::fs::remove_dir_all(self.home.join(SAVED));
     }
 
     fn wait_until_ready(&self) -> Result<()> {
@@ -146,20 +235,12 @@ impl Service {
         Ok(())
     }
 
-    fn copy_binary(&self) -> Result<()> {
-        let current = std::env::current_exe()?.canonicalize()?;
-        if self
-            .binary
-            .canonicalize()
-            .is_ok_and(|installed| installed == current)
-        {
-            return Ok(());
-        }
+    fn swap_in(&self, program: &Path) -> Result<()> {
         std::fs::create_dir_all(self.home.join("bin"))?;
         // Swap by renaming, so there is never a half-written program in place.
         let staged = self.binary.with_added_extension("new");
         let copying = || format!("copying Portable to {}", self.binary.display());
-        std::fs::copy(&current, &staged).with_context(copying)?;
+        std::fs::copy(program, &staged).with_context(copying)?;
         // A browser marks what it downloads, and the copy inherits that. macOS
         // then holds the service until someone answers a dialog, by when this
         // command has given up. Whoever ran it has already chosen to trust it.
@@ -194,6 +275,13 @@ impl Service {
 
     pub fn binary(&self) -> &Path {
         &self.binary
+    }
+}
+
+fn copy_if_present(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::copy(from, to) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 
@@ -555,5 +643,41 @@ mod tests {
             format!("{dirty:?}")
         };
         std::fs::write(Path::new(&result), verdict).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    use super::*;
+
+    #[test]
+    fn going_back_restores_the_program_and_the_whole_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let service = Service::new(home).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(home.join(file), text).unwrap();
+        let read = |file: &str| std::fs::read_to_string(home.join(file)).ok();
+        let program = format!("bin/portable{}", std::env::consts::EXE_SUFFIX);
+        std::fs::create_dir(home.join("bin")).unwrap();
+        write(&program, "old program");
+        write("portable.db", "old data");
+        write("portable.db-wal", "old log");
+        service.save().unwrap();
+
+        write(&program, "new program");
+        write("portable.db", "new data");
+        std::fs::remove_file(home.join("portable.db-wal")).unwrap();
+        write("portable.db-shm", "new index");
+        service.restore().unwrap();
+        assert_eq!(read(&program).as_deref(), Some("old program"));
+        assert_eq!(read("portable.db").as_deref(), Some("old data"));
+        assert_eq!(read("portable.db-wal").as_deref(), Some("old log"));
+        assert_eq!(read("portable.db-shm"), None);
+
+        // Without a complete copy, what is there now is left alone.
+        service.forget_saved();
+        write("portable.db", "current");
+        service.restore().unwrap();
+        assert_eq!(read("portable.db").as_deref(), Some("current"));
     }
 }

@@ -141,15 +141,24 @@ fn install_survive_upgrade_uninstall() {
         assert!(!xattr(&[], &home.join("bin/portable")).contains(mark));
     }
 
-    // A service that can't start is explained and removed, not left retrying.
+    // An upgrade that can't start is explained and undone.
     let blocker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let taken = blocker.local_addr().unwrap().port().to_string();
-    let failed = sandbox.portable(&["install", "--port", &taken]);
-    let said = String::from_utf8_lossy(&failed.stderr).into_owned();
-    assert!(
-        !failed.status.success() && said.contains("unavailable"),
-        "{said}"
-    );
+    let fails = |reason: &str| {
+        let failed = sandbox.portable(&["install", "--port", &taken]);
+        let said = String::from_utf8_lossy(&failed.stderr).into_owned();
+        assert!(!failed.status.success() && said.contains(reason), "{said}");
+        said
+    };
+    assert!(fails("unavailable").contains("running again"));
+    assert!(sandbox.ok(&["status"]).contains(&port));
+    assert_eq!(sandbox.json(&["memory", "read", id])["body"], "b");
+    assert!(!home.join("before-upgrade").exists());
+
+    // With nothing to go back to, it is removed rather than left retrying.
+    sandbox.ok(&["uninstall"]);
+    fails("unavailable");
+    assert!(!sandbox.portable(&["status"]).status.success());
 
     sandbox.ok(&["install", "--port", &port]);
     sandbox.ok(&["uninstall"]);

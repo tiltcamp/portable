@@ -209,6 +209,9 @@ pub fn run() -> Result<()> {
         } => {
             let service = Service::new(&home)?;
             if if_needed && up_to_date(&home, &service) {
+                if service.installed() {
+                    service.forget_saved();
+                }
                 return Ok(());
             }
             let port = service.install(port, passphrase_file)?;
@@ -227,9 +230,11 @@ pub fn run() -> Result<()> {
             return Ok(());
         }
         Command::Uninstall { delete_memories } => {
-            Service::new(&home)?.uninstall()?;
+            let service = Service::new(&home)?;
+            service.uninstall()?;
             if delete_memories {
                 let _lock = runtime::lock(&home)?;
+                service.forget_saved();
                 vault::destroy(&home)?;
                 println!("Portable is uninstalled and your memories are destroyed.");
             } else {

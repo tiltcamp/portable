@@ -4,6 +4,9 @@ use anyhow::{Context, Result, bail};
 use portable_core::{Key, Store};
 use std::path::{Path, PathBuf};
 
+/// The database and the files SQLite keeps beside it.
+pub const DATABASE: [&str; 3] = ["portable.db", "portable.db-wal", "portable.db-shm"];
+
 const KEYCHAIN_SERVICE: &str = "Portable database key";
 
 /// The platform's per-user data directory.
@@ -57,13 +60,7 @@ fn account(home: &Path) -> String {
 
 /// Destroys the database and its key.
 pub fn destroy(home: &Path) -> Result<()> {
-    for name in [
-        "portable.db",
-        "portable.db-wal",
-        "portable.db-shm",
-        "open.html",
-        "runtime.json",
-    ] {
+    for name in DATABASE.into_iter().chain(["open.html", "runtime.json"]) {
         match std::fs::remove_file(home.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(e).with_context(|| format!("deleting {name}"));
