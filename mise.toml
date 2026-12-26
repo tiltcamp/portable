@@ -48,6 +48,11 @@ description = "Test against the real OS keychain"
 depends = ["ui"]
 run = "cargo test -p portable --bin portable -- --ignored"
 
+[tasks."test:service"]
+description = "Install, crash, upgrade and remove a real background service"
+depends = ["ui"]
+run = "cargo test -p portable --test service -- --ignored"
+
 [tasks.lint]
 description = "Check formatting, lints and types"
 depends = ["ui"]

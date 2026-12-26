@@ -14,7 +14,7 @@ Building needs [mise](https://mise.jdx.dev), which installs the right Rust and N
 ```sh
 mise install
 mise run build
-./target/release/portable serve              # leave running
+./target/release/portable install            # run in the background from now on
 ./target/release/portable open               # view memories and connect apps
 ```
 
@@ -22,6 +22,10 @@ For apps that ignore MCP server instructions, add this to their personal instruc
 
 > At the start of each conversation, call Portable's `memory_open`. Save anything worth
 > remembering.
+
+`portable install` needs no admin rights. It copies the program into its data directory and
+starts it at login; run it again from a newer build to upgrade. `portable uninstall` reverses
+it and keeps your memories. To run it by hand instead, use `portable serve`.
 
 ## How it fits together
 
@@ -37,7 +41,8 @@ memory requires the revision you read, so two agents can't silently overwrite ea
 ## Security
 
 - The database, including its search index, is encrypted with SQLCipher. The key is in the OS
-  keychain, or set `PORTABLE_PASSPHRASE` on machines without one.
+  keychain, or on machines without one, use `PORTABLE_PASSPHRASE` or
+  `--passphrase-file`. A passphrase file is only as private as where you keep it.
 - The server listens on 127.0.0.1 only, needs a token for every request, and refuses
   other websites. Each app has its own token, which you can revoke.
 - This does not protect against malware running as you. Tokens you put in an app's config
@@ -58,8 +63,13 @@ mise run serve          # run from source
 mise run ui:dev         # live-reloading UI, alongside `serve`
 mise run check          # lint and test; run before committing
 mise run test:keychain  # uses the real OS keychain
+mise run test:service   # installs and removes a real background service
 ```
 
 To sign in to the live-reloading UI, run `portable open --print` and change the port to 5173.
 
 `mise tasks` lists the rest.
+
+## License
+
+To be decided shortly. Until a license is added here, no reuse rights are granted.

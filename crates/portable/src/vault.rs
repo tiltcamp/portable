@@ -6,13 +6,18 @@ use std::path::{Path, PathBuf};
 
 const KEYCHAIN_SERVICE: &str = "Portable database key";
 
-/// `PORTABLE_HOME`, or the platform's per-user data directory.
-pub fn home() -> Result<PathBuf> {
-    let dir = match std::env::var_os("PORTABLE_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => dirs::data_local_dir()
-            .context("no user data directory on this system")?
-            .join("Portable"),
+/// The platform's per-user data directory.
+pub fn default_home() -> Result<PathBuf> {
+    Ok(dirs::data_local_dir()
+        .context("no user data directory on this system")?
+        .join("Portable"))
+}
+
+/// Creates the data directory if needed, readable only by this user.
+pub fn prepare_home(chosen: Option<PathBuf>) -> Result<PathBuf> {
+    let dir = match chosen {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => default_home()?,
     };
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     #[cfg(unix)]
@@ -20,16 +25,56 @@ pub fn home() -> Result<PathBuf> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
     }
-    Ok(dir.canonicalize()?)
+    // Canonical Windows paths start with \\?\, which other programs reject.
+    Ok(if cfg!(windows) {
+        std::path::absolute(dir)?
+    } else {
+        dir.canonicalize()?
+    })
 }
 
-pub fn open_store(home: &Path) -> Result<Store> {
+pub fn open_store(home: &Path, passphrase_file: Option<&Path>) -> Result<Store> {
     let path = home.join("portable.db");
-    let key = match std::env::var("PORTABLE_PASSPHRASE") {
-        Ok(phrase) => Key::Passphrase(phrase),
-        Err(_) => Key::Raw(keychain_key(&home.to_string_lossy(), path.exists())?),
+    let key = if let Some(file) = passphrase_file {
+        let text = std::fs::read_to_string(file)
+            .with_context(|| format!("reading the passphrase from {}", file.display()))?;
+        Key::Passphrase(text.trim_end_matches(['\r', '\n']).into())
+    } else if let Ok(phrase) = std::env::var("PORTABLE_PASSPHRASE") {
+        Key::Passphrase(phrase)
+    } else {
+        Key::Raw(keychain_key(&account(home), path.exists())?)
     };
     Ok(Store::open(&path, &key)?)
+}
+
+fn account(home: &Path) -> String {
+    home.to_string_lossy().into_owned()
+}
+
+/// Destroys the database and its key.
+pub fn destroy(home: &Path) -> Result<()> {
+    for name in [
+        "portable.db",
+        "portable.db-wal",
+        "portable.db-shm",
+        "open.html",
+        "runtime.json",
+    ] {
+        match std::fs::remove_file(home.join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("deleting {name}"));
+            }
+            _ => {}
+        }
+    }
+    // The key opens nothing once the database is gone, and machines using a
+    // passphrase may have no keychain, so failing here is only worth a note.
+    let entry = keyring::Entry::new(KEYCHAIN_SERVICE, &account(home));
+    match entry.and_then(|e| e.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => {}
+        Err(e) => eprintln!("note: could not check the OS keychain for a leftover key: {e}"),
+    }
+    Ok(())
 }
 
 /// Fetches the key for this data directory, making one on first use.

@@ -33,8 +33,9 @@ impl Runtime {
     }
 
     pub fn load(home: &Path) -> Result<Self> {
-        let raw = std::fs::read(home.join(FILE))
-            .context("Portable isn't running; start it with `portable serve`")?;
+        let raw = std::fs::read(home.join(FILE)).context(
+            "Portable isn't running; start it with `portable install` or `portable serve`",
+        )?;
         serde_json::from_slice(&raw).context("runtime.json is damaged; restart Portable")
     }
 

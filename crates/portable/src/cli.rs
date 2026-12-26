@@ -1,10 +1,10 @@
 //! The command line: a client of the server's HTTP API.
 
-use crate::{runtime::Runtime, server, vault, web};
+use crate::{runtime, runtime::Runtime, server, service, service::Service, vault, web};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
-use std::{io::Read, process::Command as Process};
+use std::{io::Read, path::PathBuf, process::Command as Process};
 
 /// PORT on a phone keypad.
 const DEFAULT_PORT: u16 = 7678;
@@ -19,6 +19,9 @@ struct Cli {
     /// Print the raw JSON result
     #[arg(long, global = true)]
     json: bool,
+    /// Keep data here instead of the usual place
+    #[arg(long, global = true, env = "PORTABLE_HOME", value_name = "DIR")]
+    home: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -29,6 +32,26 @@ enum Command {
     Serve {
         #[arg(long, default_value_t = DEFAULT_PORT)]
         port: u16,
+        /// Unlock with the passphrase in this file, not the OS keychain
+        #[arg(long, env = "PORTABLE_PASSPHRASE_FILE", value_name = "FILE")]
+        passphrase_file: Option<PathBuf>,
+        /// Set by `install`: running unattended
+        #[arg(long, hide = true)]
+        service: bool,
+    },
+    /// Run in the background from now on, starting at login (also upgrades)
+    Install {
+        #[arg(long, default_value_t = DEFAULT_PORT)]
+        port: u16,
+        /// Unlock with the passphrase in this file, not the OS keychain
+        #[arg(long, env = "PORTABLE_PASSPHRASE_FILE", value_name = "FILE")]
+        passphrase_file: Option<PathBuf>,
+    },
+    /// Stop running in the background; your memories are kept
+    Uninstall {
+        /// Also destroy every memory and the key that unlocks them
+        #[arg(long)]
+        delete_memories: bool,
     },
     /// Open Portable in your browser, signed in
     Open {
@@ -131,20 +154,73 @@ enum Client {
 
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
-    let home = vault::home()?;
+    let home = vault::prepare_home(cli.home)?;
     let (operation, input) = match cli.command {
-        Command::Serve { port } => return server::serve(&home, port),
+        Command::Serve {
+            port,
+            passphrase_file,
+            service,
+        } => {
+            if service {
+                service::detach_console();
+            }
+            let result = server::serve(&home, port, passphrase_file.as_deref());
+            if service {
+                service::report(&home, &result);
+            }
+            return result;
+        }
+        Command::Install {
+            port,
+            passphrase_file,
+        } => {
+            let service = Service::new(&home)?;
+            service.install(port, passphrase_file.as_deref())?;
+            println!(
+                "Portable is running at http://127.0.0.1:{port} and will start when you log in."
+            );
+            let folder = service.binary().parent().unwrap();
+            let on_path = std::env::var_os("PATH")
+                .is_some_and(|path| std::env::split_paths(&path).any(|p| p == folder));
+            if !on_path {
+                println!(
+                    "To run `portable` from any terminal, add this to your PATH:\n  {}",
+                    folder.display()
+                );
+            }
+            return Ok(());
+        }
+        Command::Uninstall { delete_memories } => {
+            Service::new(&home)?.uninstall()?;
+            if delete_memories {
+                let _lock = runtime::lock(&home)?;
+                vault::destroy(&home)?;
+                println!("Portable is uninstalled and your memories are destroyed.");
+            } else {
+                println!(
+                    "Portable is uninstalled. Your memories are still in {}",
+                    home.display()
+                );
+            }
+            return Ok(());
+        }
         Command::Status => {
             let api = Api::connect(Runtime::load(&home)?);
             let status = api.status()?;
             if cli.json {
                 println!("{status}");
             } else {
+                let at_login = if Service::new(&home)?.installed() {
+                    "yes"
+                } else {
+                    "no (see `portable install`)"
+                };
                 println!(
                     "Portable {} is running at {}",
                     text(&status, "version"),
                     api.base
                 );
+                println!("Starts at login: {at_login}");
             }
             return Ok(());
         }
@@ -268,14 +344,14 @@ fn stdin_or(body: String) -> Result<String> {
     Ok(text)
 }
 
-struct Api {
+pub struct Api {
     agent: ureq::Agent,
     base: String,
     authorization: String,
 }
 
 impl Api {
-    fn connect(runtime: Runtime) -> Self {
+    pub fn connect(runtime: Runtime) -> Self {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             // Never let HTTP_PROXY route the owner token off this machine.
@@ -290,7 +366,7 @@ impl Api {
         }
     }
 
-    fn status(&self) -> Result<Value> {
+    pub fn status(&self) -> Result<Value> {
         let request = self.agent.get(format!("{}/api/v1/status", self.base));
         Self::finish(request.header("Authorization", &self.authorization).call())
     }

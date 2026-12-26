@@ -1,0 +1,113 @@
+//! Installs a real background service, in its own data directory, on whatever
+//! OS this runs on. Run with `mise run test:service`.
+
+use serde_json::Value;
+use std::process::{Command, Output};
+
+/// Uninstalls even when an assertion fails.
+struct Sandbox(tempfile::TempDir);
+
+impl Sandbox {
+    fn portable(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_portable"))
+            .args(args)
+            .env("PORTABLE_HOME", self.0.path().join("a home & <more>"))
+            .env("PORTABLE_PASSPHRASE_FILE", self.0.path().join("passphrase"))
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.portable(args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        serde_json::from_str(&self.ok(&[&["--json"], args].concat())).unwrap()
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        self.portable(&["uninstall"]);
+    }
+}
+
+fn free_port() -> String {
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    socket.local_addr().unwrap().port().to_string()
+}
+
+#[cfg(unix)]
+fn crash(home: &std::path::Path) {
+    let pattern = format!("{}/bin/portable serve", home.display());
+    let status = Command::new("pkill")
+        .args(["-9", "-f", &pattern])
+        .status()
+        .unwrap();
+    assert!(status.success(), "found nothing to kill");
+}
+
+#[test]
+#[ignore = "installs a real background service"]
+fn install_survive_upgrade_uninstall() {
+    let sandbox = Sandbox(tempfile::tempdir().unwrap());
+    std::fs::write(sandbox.0.path().join("passphrase"), "correct horse\n").unwrap();
+    let home = sandbox.0.path().join("a home & <more>");
+    let port = free_port();
+
+    sandbox.ok(&["install", "--port", &port]);
+    assert!(sandbox.ok(&["status"]).contains("Starts at login: yes"));
+    let memory = sandbox.json(&[
+        "memory",
+        "create",
+        "--title",
+        "t",
+        "--summary",
+        "s",
+        "--body",
+        "b",
+    ]);
+    let id = memory["id"].as_str().unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::time::{Duration, Instant};
+        crash(&home);
+        let deadline = Instant::now() + Duration::from_secs(40);
+        while !sandbox.portable(&["status"]).status.success() {
+            assert!(Instant::now() < deadline, "did not come back after a crash");
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    // Installing again is how upgrades happen.
+    sandbox.ok(&["install", "--port", &port]);
+    assert_eq!(sandbox.json(&["memory", "read", id])["body"], "b");
+
+    // A service that can't start is explained and removed, not left retrying.
+    let blocker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = blocker.local_addr().unwrap().port().to_string();
+    let failed = sandbox.portable(&["install", "--port", &taken]);
+    let said = String::from_utf8_lossy(&failed.stderr).into_owned();
+    assert!(
+        !failed.status.success() && said.contains("unavailable"),
+        "{said}"
+    );
+
+    sandbox.ok(&["install", "--port", &port]);
+    sandbox.ok(&["uninstall"]);
+    assert!(!sandbox.portable(&["status"]).status.success());
+    assert!(!home.join("bin").exists());
+    assert!(
+        home.join("portable.db").exists(),
+        "memories are kept by default"
+    );
+    sandbox.ok(&["uninstall", "--delete-memories"]);
+    assert!(!home.join("portable.db").exists());
+}

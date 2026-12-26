@@ -30,9 +30,9 @@ struct App {
 }
 
 #[tokio::main]
-pub async fn serve(home: &Path, port: u16) -> Result<()> {
+pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> Result<()> {
     let _lock = runtime::lock(home)?;
-    let store = Arc::new(vault::open_store(home)?);
+    let store = Arc::new(vault::open_store(home, passphrase_file)?);
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
         .with_context(|| format!("port {port} is unavailable"))?;

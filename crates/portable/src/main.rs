@@ -2,6 +2,7 @@ mod cli;
 mod mcp;
 mod runtime;
 mod server;
+mod service;
 mod vault;
 mod web;
 
