@@ -4,6 +4,13 @@
 use serde_json::Value;
 use std::process::{Command, Output};
 
+/// Awkward on purpose: this name ends up in XML and command lines.
+const HOME: &str = if cfg!(windows) {
+    "a home & more"
+} else {
+    "a home & <more>"
+};
+
 /// Uninstalls even when an assertion fails.
 struct Sandbox(tempfile::TempDir);
 
@@ -11,7 +18,7 @@ impl Sandbox {
     fn portable(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_portable"))
             .args(args)
-            .env("PORTABLE_HOME", self.0.path().join("a home & <more>"))
+            .env("PORTABLE_HOME", self.0.path().join(HOME))
             .env("PORTABLE_PASSPHRASE_FILE", self.0.path().join("passphrase"))
             .output()
             .unwrap()
@@ -58,7 +65,7 @@ fn crash(home: &std::path::Path) {
 fn install_survive_upgrade_uninstall() {
     let sandbox = Sandbox(tempfile::tempdir().unwrap());
     std::fs::write(sandbox.0.path().join("passphrase"), "correct horse\n").unwrap();
-    let home = sandbox.0.path().join("a home & <more>");
+    let home = sandbox.0.path().join(HOME);
     let port = free_port();
 
     sandbox.ok(&["install", "--port", &port]);

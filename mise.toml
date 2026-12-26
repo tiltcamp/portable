@@ -33,15 +33,22 @@ description = "Run the server from source"
 depends = ["ui"]
 run = "cargo run -- serve"
 
+# Tests launch this binary, so it must not be rebuilt while they run.
+[tasks."build:debug"]
+hide = true
+depends = ["ui"]
+run = "cargo build"
+
 [tasks.test]
 description = "Run the Rust tests"
-depends = ["ui"]
+depends = ["build:debug"]
 run = "cargo test"
 
 [tasks."test:ui"]
 description = "Test the web UI in a real browser"
-depends = ["ui"]
-run = ["cargo build", "cd ui && npx playwright install chromium-headless-shell && npx playwright test"]
+depends = ["build:debug"]
+dir = "ui"
+run = ["npx playwright install chromium-headless-shell", "npx playwright test"]
 
 [tasks."test:keychain"]
 description = "Test against the real OS keychain"
