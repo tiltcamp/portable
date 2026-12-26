@@ -141,6 +141,7 @@ impl Service {
             // installed copy is the one uninstalling itself.
             eprintln!("note: delete {} to finish", self.binary.display());
         }
+        self.clear_replaced();
         let _ = std::fs::remove_dir(self.home.join("bin"));
         Ok(())
     }
@@ -167,7 +168,28 @@ impl Service {
             .args(["-d", "com.apple.quarantine"])
             .arg(&staged)
             .output();
+        // Windows won't overwrite a program that is running, as when an app has
+        // launched `portable connect`. It will let us move that aside, though.
+        #[cfg(windows)]
+        if self.binary.exists() {
+            self.clear_replaced();
+            let aside = (0..)
+                .map(|n| self.binary.with_extension(format!("{n}.old")))
+                .find(|p| !p.exists())
+                .unwrap();
+            std::fs::rename(&self.binary, aside).with_context(copying)?;
+        }
         std::fs::rename(&staged, &self.binary).with_context(copying)
+    }
+
+    /// Deletes earlier versions that are no longer running.
+    fn clear_replaced(&self) {
+        let folder = std::fs::read_dir(self.home.join("bin"));
+        for file in folder.into_iter().flatten().flatten() {
+            if file.path().extension().is_some_and(|e| e == "old") {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
     }
 
     pub fn binary(&self) -> &Path {

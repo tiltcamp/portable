@@ -3390,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "portable"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -3429,7 +3429,7 @@ dependencies = [
 
 [[package]]
 name = "portable-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.4",
  "rusqlite",
@@ -3444,7 +3444,7 @@ dependencies = [
 
 [[package]]
 name = "portable-desktop"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "open",

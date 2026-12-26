@@ -3,21 +3,46 @@
   "productName": "Portable",
   "mainBinaryName": "portable-desktop",
   "identifier": "com.github.tiltcamp.portable.desktop",
-  "build": { "frontendDist": "splash" },
+  "build": {
+    "frontendDist": "splash"
+  },
   "app": {
     "windows": [],
-    "security": { "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'", "capabilities": [] }
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'",
+      "capabilities": []
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "nsis", "deb", "appimage"],
+    "targets": [
+      "app",
+      "dmg",
+      "nsis",
+      "deb"
+    ],
     "category": "Productivity",
     "shortDescription": "Your memory, shared by every AI app you use",
-    "copyright": "Apache-2.0",
-    "licenseFile": "../../LICENSE",
-    "externalBin": ["binaries/portable"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "macOS": { "minimumSystemVersion": "11.0" },
-    "windows": { "nsis": { "installMode": "currentUser" } }
+    "copyright": "Copyright the Portable contributors",
+    "externalBin": [
+      "binaries/portable"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "installer.nsh"
+      }
+    },
+    "license": "Apache-2.0"
   }
 }

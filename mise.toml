@@ -34,7 +34,7 @@ depends = ["ui"]
 tools = { "github:EmbarkStudios/cargo-about" = "0.9.3" }
 run = [
   "mkdir -p target",
-  "cargo-about generate --locked --fail --format json -m crates/portable/Cargo.toml -c about.toml -o target/licenses.json",
+  "cargo-about generate --locked --fail --format json --workspace -c about.toml -o target/licenses.json",
   "node scripts/notices.mjs target/licenses.json target/notices",
 ]
 
@@ -73,15 +73,20 @@ run = "cargo test -p portable --test service -- --ignored"
 [tasks.app]
 description = "Build the desktop app and its installer"
 depends = ["build"]
-dir = "crates/desktop"
 tools = { "npm:@tauri-apps/cli" = "2.13.1" }
-run = ["node bundle-program.mjs", "tauri build"]
+run = "node crates/desktop/bundle.mjs"
+
+# For the release workflow, which builds `portable` and the notices first.
+[tasks."app:release"]
+hide = true
+tools = { "npm:@tauri-apps/cli" = "2.13.1" }
+run = "node crates/desktop/bundle.mjs --release"
 
 [tasks."app:lint"]
 description = "Check the desktop app's code"
 depends = ["build:debug"]
 run = [
-  "node crates/desktop/bundle-program.mjs debug",
+  "node crates/desktop/bundle.mjs --prepare",
   "cargo clippy -p portable-desktop --all-targets -- -D warnings",
 ]
 

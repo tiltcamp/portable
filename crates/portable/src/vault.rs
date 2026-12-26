@@ -8,9 +8,13 @@ const KEYCHAIN_SERVICE: &str = "Portable database key";
 
 /// The platform's per-user data directory.
 pub fn default_home() -> Result<PathBuf> {
-    Ok(dirs::data_local_dir()
-        .context("no user data directory on this system")?
-        .join("Portable"))
+    let data = dirs::data_local_dir().context("no user data directory on this system")?;
+    // On Windows, `Portable` is where the desktop app's installer puts the app.
+    Ok(data.join(if cfg!(windows) {
+        r"TiltCamp\Portable"
+    } else {
+        "Portable"
+    }))
 }
 
 /// Creates the data directory if needed, readable only by this user.

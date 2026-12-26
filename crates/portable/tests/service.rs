@@ -98,8 +98,20 @@ fn install_survive_upgrade_uninstall() {
     let before = token();
     sandbox.ok(&["install", "--if-needed"]);
     assert_eq!(token(), before, "restarted for nothing");
+    // Even while an app is running the installed program, as Claude Desktop does.
+    let installed = home.join(format!("bin/portable{}", std::env::consts::EXE_SUFFIX));
+    let mut bridge = Command::new(installed)
+        .arg("connect")
+        .env("PORTABLE_HOME", &home)
+        .env("PORTABLE_TOKEN", "none")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
     assert!(sandbox.ok(&["install"]).contains(&port));
     assert_ne!(token(), before);
+    assert!(bridge.try_wait().unwrap().is_none(), "the app was cut off");
+    drop(bridge.stdin.take());
+    bridge.wait().unwrap();
     assert_eq!(sandbox.json(&["memory", "read", id])["body"], "b");
 
     // macOS won't start a service that still carries the browser's download mark.

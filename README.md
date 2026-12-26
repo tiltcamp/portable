@@ -21,8 +21,9 @@ mise run build
 The Connected apps page sets up Claude Code, Claude Desktop and Codex with one click, as does
 `portable app connect`. Both edit those apps' own settings files, and disconnecting undoes it.
 
-There is also a desktop app, with a window and a menu bar icon, which isn't in the releases yet.
-`mise run app` builds it into `target/release/bundle`.
+There is also a desktop app, with a window and a menu bar icon, that installs and upgrades the
+background service for you. `mise run app` builds it into `target/release/bundle`. Removing it on
+macOS or Linux leaves the service running; run `portable uninstall` first to stop that too.
 
 Apps connect over HTTP. For those that can only launch a program, such as Claude Desktop,
 `portable connect` passes messages to the server; the Connected apps page has the settings.

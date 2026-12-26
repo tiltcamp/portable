@@ -36,6 +36,9 @@ for (const [name, license, crate, file] of vendored) {
   add([name], license, read(join(dirname(found[0].manifest_path), file)));
 }
 
+// This one leaves its license out of the package.
+add(["Microsoft WebView2 loader (Windows)"], "BSD-3-Clause", read("scripts/licenses/webview2-loader.txt"));
+
 for (const { id, text, used_by } of about.licenses) {
   const names = used_by.map(({ crate }) => `${crate.name} ${crate.version}  ${crate.repository ?? ""}`.trim());
   add([...new Set(names)].sort(), id, text);
