@@ -2,23 +2,30 @@ name: Release
 
 # Pushing a tag such as v0.1.0 builds everything and drafts a GitHub release.
 # Running it by hand builds and tests the same downloads without releasing them.
+# CI tests the code; this tests the downloads. A release needs both to pass.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      system:
+        description: Rehearse on
+        type: choice
+        options: [all, macos, windows, linux]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ inputs.system }}
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   MACOSX_DEPLOYMENT_TARGET: '11.0'
 
-# No job uses a build cache, so nothing from another workflow can end up in a release.
+# Releases never use a build cache, so nothing from another workflow can end up in one.
+# Rehearsals do, to be quicker.
 jobs:
   prepare:
     name: Version and notices
@@ -26,6 +33,8 @@ jobs:
     timeout-minutes: 15
     outputs:
       version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.systems.outputs.build }}
+      try: ${{ steps.systems.outputs.try }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +53,29 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Choose the systems
+        id: systems
+        env:
+          SYSTEM: ${{ inputs.system || 'all' }}
+          BUILD: |
+            [
+              { "name": "macos-arm64", "os": "macos-15", "target": "aarch64-apple-darwin" },
+              { "name": "macos-x86_64", "os": "macos-15-intel", "target": "x86_64-apple-darwin" },
+              { "name": "windows-x86_64", "os": "windows-2025", "target": "x86_64-pc-windows-msvc" },
+              { "name": "linux-x86_64", "os": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu" },
+              { "name": "linux-arm64", "os": "ubuntu-22.04-arm", "target": "aarch64-unknown-linux-gnu" }
+            ]
+          TRY: |
+            [
+              { "name": "macos-universal", "os": "macos-15" },
+              { "name": "windows-x86_64", "os": "windows-2025" },
+              { "name": "linux-x86_64", "os": "ubuntu-22.04" },
+              { "name": "linux-arm64", "os": "ubuntu-22.04-arm" }
+            ]
+        shell: bash
+        run: |
+          choose() { jq -c 'map(select(env.SYSTEM == "all" or (.name | startswith(env.SYSTEM))))' <<< "$1"; }
+          { echo "build=$(choose "$BUILD")"; echo "try=$(choose "$TRY")"; } >> "$GITHUB_OUTPUT"
       - run: mise run notices
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -60,13 +92,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: macos-arm64, os: macos-15, target: aarch64-apple-darwin }
-          - { name: macos-x86_64, os: macos-15-intel, target: x86_64-apple-darwin }
-          - { name: windows-x86_64, os: windows-2025, target: x86_64-pc-windows-msvc }
-          # The oldest Ubuntu available, because Linux builds need its glibc or newer.
-          - { name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
-          - { name: linux-arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+        # Linux uses the oldest Ubuntu available, because builds need its glibc or newer.
+        include: ${{ fromJSON(needs.prepare.outputs.build) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +101,11 @@ jobs:
       - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          prefix-key: rehearsal
+          cache-on-failure: true
       - name: Install NASM, which OpenSSL needs for fast encryption
         if: runner.os == 'Windows'
         shell: bash
@@ -93,7 +125,6 @@ jobs:
       # Not in Bash: on Windows that finds Git's Perl, which can't build OpenSSL.
       - run: rustup target add ${{ matrix.target }}
       - run: mise run ui
-      - run: cargo test --release --locked --target ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - run: mise run app:release
         env:
@@ -132,7 +163,8 @@ jobs:
   # Kept apart from the builds, so no dependency's build script runs near the certificate.
   sign-macos:
     name: Sign for macOS
-    needs: build
+    needs: [prepare, build]
+    if: contains(needs.prepare.outputs.build, 'macos')
     # Not for the Intel, but for the shorter queue than Apple silicon has.
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -248,6 +280,8 @@ jobs:
   package:
     name: Package
     needs: [prepare, build, sign-macos]
+    # Signing is skipped when rehearsing on another system.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -262,6 +296,7 @@ jobs:
         run: |
           mkdir downloads
           package() { # <artifact> <download name> <zip or tar.gz>
+            [ -d "parts/$1" ] || return 0
             local folder=portable-$2
             mkdir "$folder"
             cp "parts/$1"/* parts/notices/* LICENSE "$folder"
@@ -275,11 +310,14 @@ jobs:
           package build-windows-x86_64 windows-x86_64 zip
           package build-linux-x86_64 linux-x86_64 tar.gz
           package build-linux-arm64 linux-arm64 tar.gz
-          cp parts/signed-macos-app/Portable.dmg downloads/portable-app-macos.dmg
-          cp parts/signed-macos-app/update.tar.gz downloads/portable-app-macos-update.tar.gz
-          cp parts/app-windows-x86_64/setup.exe downloads/portable-app-windows-x86_64-setup.exe
-          cp parts/app-linux-x86_64/app.deb downloads/portable-app-linux-x86_64.deb
-          cp parts/app-linux-arm64/app.deb downloads/portable-app-linux-arm64.deb
+          app() { # <file> <download name>
+            [ ! -d "parts/${1%/*}" ] || cp "parts/$1" "downloads/portable-app-$2"
+          }
+          app signed-macos-app/Portable.dmg macos.dmg
+          app signed-macos-app/update.tar.gz macos-update.tar.gz
+          app app-windows-x86_64/setup.exe windows-x86_64-setup.exe
+          app app-linux-x86_64/app.deb linux-x86_64.deb
+          app app-linux-arm64/app.deb linux-arm64.deb
           cd downloads
           sha256sum -- * | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -293,6 +331,7 @@ jobs:
   sign-updates:
     name: Sign the updates
     needs: [prepare, package]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
@@ -311,6 +350,7 @@ jobs:
         run: |
           [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::The update key is missing"; exit 1; }
           describe() { # <download> <platform>...
+            [ -e "downloads/$1" ] || return 0
             tauri signer sign --app-version "$VERSION" "downloads/$1" > /dev/null
             local url=https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$1
             for platform in "${@:2}"; do
@@ -337,16 +377,13 @@ jobs:
   try:
     name: Try the download (${{ matrix.name }})
     needs: [prepare, package, sign-updates]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: macos-universal, os: macos-15 }
-          - { name: windows-x86_64, os: windows-2025 }
-          - { name: linux-x86_64, os: ubuntu-22.04 }
-          - { name: linux-arm64, os: ubuntu-22.04-arm }
+        include: ${{ fromJSON(needs.prepare.outputs.try) }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       NAME: ${{ matrix.name }}
@@ -420,15 +457,31 @@ jobs:
 
   draft:
     name: Draft the release
-    if: github.event_name == 'push'
+    if: ${{ github.event_name == 'push' && !failure() && !cancelled() }}
     needs: [prepare, try]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
     steps:
+      - name: Wait for CI to pass on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          while :; do
+            result=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
+              --commit "$GITHUB_SHA" --limit 1 --json status,conclusion --jq '.[] | .status + " " + .conclusion')
+            echo "CI: ${result:-not started}"
+            case $result in
+              'completed success') break ;;
+              completed*) echo "::error::CI did not pass. Rerun it, then this job."; exit 1 ;;
+            esac
+            sleep 20
+          done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: downloads

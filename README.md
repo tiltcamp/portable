@@ -99,7 +99,8 @@ To sign in to the live-reloading UI, run `portable open --print` and change the 
    drafts a release.
 3. Check the draft and publish it. Publishing is what offers it to everyone's desktop app.
 
-To rehearse, run the Release workflow by hand; it stops before the draft. To check that a download
+To rehearse, run the Release workflow by hand, on every system or just one; it stops before the
+draft. Only changes to packaging, signing or updating need it. To check that a download
 was built here, run `gh attestation verify <file> --repo tiltcamp/portable`.
 
 Signing reads these secrets from the `release` environment:
