@@ -8,6 +8,9 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod menu;
+mod update;
+
 use anyhow::{Context, Result, bail};
 use std::{
     process::Command,
@@ -16,7 +19,10 @@ use std::{
 };
 use tauri::{
     AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent, Wry, image::Image, tray::TrayIconBuilder, webview::NewWindowResponse,
+    WindowEvent, Wry,
+    image::Image,
+    tray::TrayIconBuilder,
+    webview::{NewWindowResponse, PageLoadEvent},
 };
 use tauri_plugin_autostart::ManagerExt;
 
@@ -42,12 +48,16 @@ fn main() {
                 .app_name("Portable")
                 .build(),
         )
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(State::default())
+        .manage(update::Updates::default())
         .setup(|app| {
             let app = app.handle();
             start_at_login_by_default(app);
             add_icon(app)?;
-            if std::env::args().any(|a| a == HIDDEN) {
+            update::watch(app);
+            let quiet = update::was_quiet(app);
+            if quiet || std::env::args().any(|a| a == HIDDEN) {
                 #[cfg(target_os = "macos")]
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
                 // An update may have arrived since the service was installed.
@@ -74,44 +84,29 @@ fn main() {
     });
 }
 
-const OPEN: (&str, &str) = ("open", "Open Portable");
-const LOGIN: (&str, &str) = ("login", "Show This Icon at Login");
-const QUIT: (&str, &str) = ("quit", "Quit (Memory Stays On)");
-
 fn add_icon(app: &AppHandle) -> tauri::Result<()> {
-    let at_login = app.autolaunch().is_enabled().unwrap_or(false);
-    let icon = TrayIconBuilder::new().tooltip("Portable");
-
-    // macOS recolors a plain shape to suit the menu bar. Elsewhere, use color.
-    #[cfg(target_os = "macos")]
-    let (icon, check_login) = (
-        icon.icon(Image::from_bytes(include_bytes!("../icons/menu-bar.png"))?)
-            .icon_as_template(true),
-        mac_menu::check_login,
-    );
-    #[cfg(not(target_os = "macos"))]
-    let (icon, check_login) = {
-        use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
-        let item = |(id, text)| MenuItem::with_id(app, id, text, true, None::<&str>);
-        let line = || PredefinedMenuItem::separator(app);
-        let login = CheckMenuItem::with_id(app, LOGIN.0, LOGIN.1, true, at_login, None::<&str>)?;
-        let menu = Menu::with_items(
-            app,
-            &[&item(OPEN)?, &line()?, &login, &line()?, &item(QUIT)?],
-        )?;
-        (
-            icon.icon(Image::from_bytes(include_bytes!("../icons/32x32.png"))?)
-                .menu(&menu),
-            move |checked| {
-                let _ = login.set_checked(checked);
-            },
-        )
+    let updates = update::settings(app);
+    let checked = menu::Checked {
+        login: app.autolaunch().is_enabled().unwrap_or(false),
+        daily: updates.daily,
+        automatic: updates.automatic,
     };
-
-    let icon = icon
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            id if id == OPEN.0 => show(app),
-            id if id == LOGIN.0 => {
+    // macOS recolors a plain shape to suit the menu bar. Elsewhere, use color.
+    let image = if cfg!(target_os = "macos") {
+        Image::from_bytes(include_bytes!("../icons/menu-bar.png"))?
+    } else {
+        Image::from_bytes(include_bytes!("../icons/32x32.png"))?
+    };
+    let icon = TrayIconBuilder::new()
+        .icon(image)
+        .icon_as_template(true)
+        .tooltip("Portable")
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            menu::OPEN => show(app),
+            menu::UPDATE => update::asked(app),
+            menu::DAILY => update::toggle_daily(app),
+            menu::AUTOMATIC => update::toggle_automatic(app),
+            menu::LOGIN => {
                 let start = app.autolaunch();
                 let wanted = !start.is_enabled().unwrap_or(false);
                 let _ = if wanted {
@@ -120,68 +115,14 @@ fn add_icon(app: &AppHandle) -> tauri::Result<()> {
                     start.disable()
                 };
                 // Show what is true, even if that didn't work.
-                check_login(start.is_enabled().unwrap_or(false));
+                let is = start.is_enabled().unwrap_or(false);
+                menu::change(app, menu::Change::Login(is));
             }
-            id if id == QUIT.0 => app.exit(0),
+            menu::QUIT => app.exit(0),
             _ => {}
         })
         .build(app)?;
-    #[cfg(target_os = "macos")]
-    icon.with_inner_tray_icon(move |icon| mac_menu::attach(icon, at_login))??;
-    #[cfg(not(target_os = "macos"))]
-    drop(icon);
-    Ok(())
-}
-
-/// Gives macOS the menu to open by itself.
-///
-/// Tauri instead waits for a click and then imitates another, which macOS
-/// ignores while a full-screen app is showing:
-/// <https://github.com/tauri-apps/tray-icon/issues/251>
-#[cfg(target_os = "macos")]
-mod mac_menu {
-    use super::{LOGIN, OPEN, QUIT};
-    use muda::{CheckMenuItem, ContextMenu, Menu, MenuItem, PredefinedMenuItem};
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::NSMenu;
-    use std::cell::RefCell;
-
-    thread_local! {
-        /// Lives as long as the icon. Menus belong to the main thread.
-        static MENU: RefCell<Option<(Menu, CheckMenuItem)>> = const { RefCell::new(None) };
-    }
-
-    pub fn attach(icon: &tray_icon::TrayIcon, at_login: bool) -> tauri::Result<()> {
-        let main_thread = MainThreadMarker::new().expect("Tauri runs this on the main thread");
-        let item = |(id, text)| MenuItem::with_id(id, text, true, None);
-        let line = PredefinedMenuItem::separator;
-        let login = CheckMenuItem::with_id(LOGIN.0, LOGIN.1, true, at_login, None);
-        let menu = Menu::with_items(&[&item(OPEN), &line(), &login, &line(), &item(QUIT)])?;
-        if let Some(status_item) = icon.ns_status_item() {
-            // Tauri's view over the button would keep the clicks for itself.
-            if let Some(button) = status_item.button(main_thread) {
-                for view in button.subviews() {
-                    if view.class().name().to_bytes() == b"TaoTrayTarget" {
-                        view.removeFromSuperview();
-                    }
-                }
-            }
-            // SAFETY: `menu` owns this NSMenu and is still alive. The status
-            // item then keeps its own reference.
-            let ns_menu = unsafe { menu.ns_menu().cast::<NSMenu>().as_ref() };
-            status_item.setMenu(ns_menu);
-        }
-        MENU.set(Some((menu, login)));
-        Ok(())
-    }
-
-    pub fn check_login(checked: bool) {
-        MENU.with_borrow(|menu| {
-            if let Some((_, login)) = menu {
-                login.set_checked(checked);
-            }
-        });
-    }
+    menu::attach(&icon, checked)
 }
 
 /// Once, so that turning it off lasts.
@@ -240,7 +181,7 @@ fn hide(app: &AppHandle) {
 }
 
 fn create(app: &AppHandle) -> tauri::Result<WebviewWindow<Wry>> {
-    let (visiting, opening) = (app.clone(), app.clone());
+    let visiting = app.clone();
     let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()))
         .title("Portable")
         .inner_size(1180.0, 780.0)
@@ -250,12 +191,18 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow<Wry>> {
         // Tells the page it is here rather than in a browser. Nothing more.
         .initialization_script("window.portableApp = true;")
         .on_navigation(move |url| allow(&visiting, url))
-        .on_new_window(move |url, _| {
-            if !allow(&opening, &url) {
-                return NewWindowResponse::Deny;
-            }
+        .on_new_window(|url, _| {
+            // Memories can hold links to our own addresses too. Only the page
+            // itself may use those, and it never opens them in a new window.
             browse(&url);
             NewWindowResponse::Deny
+        })
+        .on_page_load(|window, page| {
+            if page.event() == PageLoadEvent::Finished {
+                // A page that has just loaded has nothing unsaved yet.
+                update::set_unsaved(window.app_handle(), false);
+                update::tell_page(window.app_handle());
+            }
         })
         .build()?;
     *app.state::<State>().splash.lock().unwrap() = window.url().ok();
@@ -268,6 +215,10 @@ fn allow(app: &AppHandle, url: &Url) -> bool {
         match url.path() {
             "retry" => start(app),
             "sign-in" => sign_in(app),
+            "update" => update::install(app, false),
+            "always-update" => update::always(app),
+            "unsaved" => update::set_unsaved(app, true),
+            "saved" => update::set_unsaved(app, false),
             _ => {}
         }
         return false;

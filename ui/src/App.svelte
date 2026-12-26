@@ -7,6 +7,7 @@
   import MemoryList from "./MemoryList.svelte";
   import MemoryView from "./MemoryView.svelte";
   import SignIn from "./SignIn.svelte";
+  import Update from "./Update.svelte";
 
   const PAGE = 100;
 
@@ -122,6 +123,7 @@
         {/if}
       </main>
     {/if}
+    <Update />
     {#if session.offline}
       <div class="offline notice" role="status">Portable isn't running. Trying again…</div>
     {/if}

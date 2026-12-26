@@ -25,6 +25,11 @@ There is also a desktop app, with a window and a menu bar icon, that installs an
 background service for you. `mise run app` builds it into `target/release/bundle`. Removing it on
 macOS or Linux leaves the service running; run `portable uninstall` first to stop that too.
 
+The desktop app checks GitHub once a day for a new version and offers to install it; its icon's
+menu can make that automatic, or stop the checks. Without the desktop app, upgrade by running
+`portable install` from a newer download. If a new version fails to start, the program and
+memories you had before are put back.
+
 Apps connect over HTTP. For those that can only launch a program, such as Claude Desktop,
 `portable connect` passes messages to the server; the Connected apps page has the settings.
 
@@ -63,6 +68,9 @@ memory requires the revision you read, so two agents can't silently overwrite ea
   stops.
 - Memories are written by AI, so the web UI treats their text as untrusted: no HTML, no
   images, no connections to other sites.
+- The desktop app installs only updates signed with our own key, and the signature covers the
+  version, so an old release can't pose as a new one. Checking sends nothing about you beyond
+  what any download reveals.
 - Deleting a memory hides it but keeps its history. Erasing it destroys every version, though
   not copies in backups you made.
 
@@ -89,12 +97,12 @@ To sign in to the live-reloading UI, run `portable open --print` and change the 
 1. Set `version` in `Cargo.toml`, run `mise run build` to update `Cargo.lock`, and commit.
 2. Push a matching tag, such as `v0.1.0`. GitHub builds, signs and tries out every download, then
    drafts a release.
-3. Check the draft and publish it.
+3. Check the draft and publish it. Publishing is what offers it to everyone's desktop app.
 
 To rehearse, run the Release workflow by hand; it stops before the draft. To check that a download
 was built here, run `gh attestation verify <file> --repo tiltcamp/portable`.
 
-Signing for macOS reads these secrets from the `release` environment:
+Signing reads these secrets from the `release` environment:
 
 | Secret | Value |
 | --- | --- |
@@ -103,6 +111,8 @@ Signing for macOS reads these secrets from the `release` environment:
 | `APPLE_API_KEY` | App Store Connect team API key: the text of the `.p8` file |
 | `APPLE_API_KEY_ID` | Its key ID |
 | `APPLE_API_ISSUER` | Its issuer ID |
+| `TAURI_SIGNING_PRIVATE_KEY` | Signs updates. Installed copies trust only this key, so never lose or replace it |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Its password |
 
 ## License
 

@@ -133,6 +133,7 @@ test("a hostile memory can't run code, phone home or fake the page", async ({ pa
     '<img src="https://evil.example/a.png" onerror="window.pwned = 1">',
     "![track](https://evil.example/b.png)",
     "[click](javascript:window.pwned=1)",
+    "[update](portable:always-update) [again](PORTABLE:update) [and](&#112;ortable:update) <portable:update>",
     "[safe](https://example.com)",
   ].join("\n\n"));
   await page.goto(portable.link());
@@ -141,6 +142,8 @@ test("a hostile memory can't run code, phone home or fake the page", async ({ pa
   await expect(prose).toContainText("<script>");
   await expect(prose.locator("img, script")).toHaveCount(0);
   await expect(prose.locator("a[href^='javascript']")).toHaveCount(0);
+  await expect(prose).toContainText("[again](PORTABLE:update)");
+  await expect(prose.locator("a:not([href^='https://'])")).toHaveCount(0);
   await expect(prose.getByRole("link", { name: "safe" })).toHaveAttribute("rel", "noopener noreferrer");
   expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
   expect(outside).toEqual([]);
@@ -211,4 +214,45 @@ test("works in a narrow window", async ({ page, portable }) => {
   expect(overflow).toBe(0);
   await page.getByRole("link", { name: "‹ Back" }).click();
   await expect(page.getByLabel("Search all memories")).toBeVisible();
+});
+
+test("offers updates in the desktop app, but never over unsaved edits", async ({ page, portable }) => {
+  // Stands in for the app: it hears about addresses, and tells the page things.
+  const asked: string[] = [];
+  await page.exposeFunction("heard", (url: string) => void asked.push(url));
+  await page.addInitScript(() => {
+    (window as any).portableApp = true;
+    (window as any).navigation.addEventListener("navigate", (e: any) => {
+      if (e.destination.url.startsWith("portable:")) {
+        e.preventDefault();
+        (window as any).heard(e.destination.url);
+      }
+    });
+  });
+  const tell = (more: object) =>
+    page.evaluate((more) => {
+      (window as any).portableUpdate = { version: "9.9.9", installing: false, problem: null, canBeAutomatic: true, ...more };
+      dispatchEvent(new Event("portable-update"));
+    }, more);
+  await page.goto(portable.link());
+  const card = page.getByRole("complementary", { name: "Update" });
+  await expect(page.getByText("No memories yet.")).toBeVisible();
+  await expect(card).toBeHidden();
+  await tell({});
+  await card.getByRole("button", { name: "Install automatically" }).click();
+  await card.getByRole("button", { name: "Update" }).click();
+  await expect.poll(() => asked.slice(-2)).toEqual(["portable:always-update", "portable:update"]);
+
+  await page.getByRole("button", { name: "New" }).click();
+  await page.getByRole("textbox", { name: "Title" }).fill("Half-written");
+  await expect(card.getByRole("button", { name: "Update" })).toBeDisabled();
+  await expect.poll(() => asked.at(-1)).toBe("portable:unsaved");
+
+  await tell({ problem: "no space left", canBeAutomatic: false });
+  await expect(card).toContainText("no space left");
+  await expect(card.getByRole("button", { name: "Install automatically" })).toBeHidden();
+  await card.getByRole("button", { name: "Later" }).click();
+  await expect(card).toBeHidden();
+  await tell({ installing: true });
+  await expect(card).toContainText("Updating to 9.9.9");
 });
