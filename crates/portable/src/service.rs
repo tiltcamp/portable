@@ -133,9 +133,17 @@ impl Service {
         std::fs::create_dir_all(self.home.join("bin"))?;
         // Swap by renaming, so there is never a half-written program in place.
         let staged = self.binary.with_added_extension("new");
-        std::fs::copy(&current, &staged)
-            .and_then(|_| std::fs::rename(&staged, &self.binary))
-            .with_context(|| format!("copying Portable to {}", self.binary.display()))
+        let copying = || format!("copying Portable to {}", self.binary.display());
+        std::fs::copy(&current, &staged).with_context(copying)?;
+        // A browser marks what it downloads, and the copy inherits that. macOS
+        // then holds the service until someone answers a question it never
+        // shows. Whoever ran this command has already chosen to trust it.
+        #[cfg(target_os = "macos")]
+        let _ = Command::new("/usr/bin/xattr")
+            .args(["-d", "com.apple.quarantine"])
+            .arg(&staged)
+            .output();
+        std::fs::rename(&staged, &self.binary).with_context(copying)
     }
 
     pub fn binary(&self) -> &Path {

@@ -97,6 +97,33 @@ fn install_survive_upgrade_uninstall() {
     sandbox.ok(&["install", "--port", &port]);
     assert_eq!(sandbox.json(&["memory", "read", id])["body"], "b");
 
+    // macOS won't start a service that still carries the browser's download mark.
+    // This mark says "already approved", so the test itself is allowed to run.
+    #[cfg(target_os = "macos")]
+    {
+        let download = sandbox.0.path().join("downloaded");
+        std::fs::copy(env!("CARGO_BIN_EXE_portable"), &download).unwrap();
+        let xattr = |args: &[&str], file: &std::path::Path| {
+            let out = Command::new("xattr").args(args).arg(file).output().unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let mark = "com.apple.quarantine";
+        xattr(&["-w", mark, "00c1;00000000;Test;"], &download);
+        let status = Command::new(&download)
+            .args(["install", "--port", &port])
+            .env("PORTABLE_HOME", &home)
+            .env(
+                "PORTABLE_PASSPHRASE_FILE",
+                sandbox.0.path().join("passphrase"),
+            )
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(xattr(&[], &download).contains(mark));
+        assert!(!xattr(&[], &home.join("bin/portable")).contains(mark));
+    }
+
     // A service that can't start is explained and removed, not left retrying.
     let blocker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let taken = blocker.local_addr().unwrap().port().to_string();
