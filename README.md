@@ -8,8 +8,8 @@ Early development: expect breaking changes.
 
 ## Try it
 
-Building needs [mise](https://mise.jdx.dev), which installs the right Rust and Node, plus a C compiler,
-`make` and Perl.
+Building needs [mise](https://mise.jdx.dev), which installs the right Rust and Node, plus a C
+compiler. Linux and Windows also need Perl, and Linux needs `make`, to build OpenSSL.
 
 ```sh
 mise install

@@ -227,11 +227,15 @@ impl Store {
                 updated_by = excluded.updated_by, updated_at = excluded.updated_at",
             [&revision],
         )?;
-        tx.execute("DELETE FROM memories_fts WHERE memory_id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM memories_fts WHERE rowid = (SELECT number FROM memories WHERE id = ?1)",
+            [id],
+        )?;
         if !deleted {
             tx.execute(
-                "INSERT INTO memories_fts (memory_id, title, summary, body) VALUES (?1, ?2, ?3, ?4)",
-                params![id, title, summary, body],
+                "INSERT INTO memories_fts (rowid, title, summary, body)
+                 SELECT number, title, summary, body FROM memories WHERE id = ?1",
+                [id],
             )?;
         }
         Ok(tx.query_row(&format!("{MEMORY} WHERE id = ?1"), [id], memory)?)
@@ -422,7 +426,7 @@ impl Store {
     /// Destroys a memory and its whole history. This can't be undone.
     pub(crate) fn erase(&self, id: &str) -> Result<()> {
         self.write(|tx| {
-            tx.execute("DELETE FROM memories_fts WHERE memory_id = ?1", [id])?;
+            tx.execute("DELETE FROM memories_fts WHERE rowid = (SELECT number FROM memories WHERE id = ?1)", [id])?;
             if tx.execute("DELETE FROM memories WHERE id = ?1", [id])? == 0 {
                 return Err(Error::NotFound(format!("memory {id}")));
             }
@@ -455,10 +459,10 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT m.id, m.project, m.title, m.summary, m.updated_at,
-                    snippet(memories_fts, 3, '', '', ' … ', 32)
-             FROM memories_fts JOIN memories m ON m.id = memories_fts.memory_id
+                    snippet(memories_fts, 2, '', '', ' … ', 32)
+             FROM memories_fts JOIN memories m ON m.number = memories_fts.rowid
              WHERE memories_fts MATCH ?1 AND (?2 IS NULL OR m.project IS NULL OR m.project = ?2)
-             ORDER BY bm25(memories_fts, 0, 5, 3, 1) LIMIT ?3",
+             ORDER BY bm25(memories_fts, 5, 3, 1) LIMIT ?3",
         )?;
         let rows = stmt.query_map(
             params![query, project.and_then(normalize), limit as i64],

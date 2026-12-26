@@ -7,13 +7,17 @@ publish.workspace = true
 
 [dependencies]
 getrandom = "0.4.4"
-rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher"] }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 thiserror = "2.0.24"
 uuid = { version = "1.30.0", features = ["v7"] }
+
+# SQLCipher uses Apple's own encryption on macOS. Elsewhere it needs OpenSSL.
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

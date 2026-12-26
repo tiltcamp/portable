@@ -5,7 +5,7 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -62,6 +62,40 @@ CREATE VIRTUAL TABLE memories_fts USING fts5(
 const SCHEMA_V2: &str = "
 CREATE TABLE erased (memory_id TEXT PRIMARY KEY, erased_at TEXT NOT NULL) STRICT;
 INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1);
+";
+
+/// Numbers each memory and files its search entry under the same number, so
+/// saving finds the old entry directly instead of reading the whole index.
+/// The number is an explicit column because SQLite may renumber hidden ones.
+const SCHEMA_V3: &str = "
+CREATE TABLE numbered (
+    number     INTEGER PRIMARY KEY,
+    id         TEXT NOT NULL UNIQUE,
+    revision   TEXT NOT NULL REFERENCES revisions(id),
+    project    TEXT,
+    title      TEXT NOT NULL,
+    summary    TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    deleted    INTEGER NOT NULL,
+    updated_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+) STRICT;
+INSERT INTO numbered (id, revision, project, title, summary, body, deleted,
+                      updated_by, created_at, updated_at)
+    SELECT id, revision, project, title, summary, body, deleted,
+           updated_by, created_at, updated_at FROM memories ORDER BY id;
+DROP TABLE memories;
+ALTER TABLE numbered RENAME TO memories;
+CREATE INDEX memories_by_project ON memories(deleted, project, updated_at DESC);
+
+DROP TABLE memories_fts;
+CREATE VIRTUAL TABLE memories_fts USING fts5(
+    title, summary, body, tokenize = 'porter unicode61'
+);
+INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1);
+INSERT INTO memories_fts (rowid, title, summary, body)
+    SELECT number, title, summary, body FROM memories WHERE deleted = 0;
 ";
 
 /// What unlocks the database.
@@ -127,6 +161,9 @@ impl Store {
         }
         if version < 2 {
             tx.execute_batch(SCHEMA_V2)?;
+        }
+        if version < 3 {
+            tx.execute_batch(SCHEMA_V3)?;
         }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         let device_id =

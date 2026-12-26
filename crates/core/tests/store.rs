@@ -365,3 +365,35 @@ fn listing_filters_pages_and_counts() {
     let erase = run(&store, &a, "memory.erase", json!({ "id": gone["id"] }));
     assert!(matches!(erase, Err(Error::Forbidden(_))));
 }
+
+/// Platforms use different encryption libraries. These files were written with
+/// OpenSSL and must open everywhere, or people would lose their memories.
+#[test]
+fn databases_open_on_every_platform() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (name, key) in [
+        ("raw.db", Key::Raw([7; 32])),
+        ("passphrase.db", Key::Passphrase("correct horse".into())),
+    ] {
+        // Work on a copy, since opening a database can change it.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::copy(fixtures.join(name), &path).unwrap();
+        let store = Store::open(&path, &key).unwrap();
+        let hits = run(
+            &store,
+            &agent("a"),
+            "memory.search",
+            json!({ "query": "corgi" }),
+        )
+        .unwrap();
+        assert_eq!(hits["results"][0]["title"], "Fixture", "{name}");
+        run(
+            &store,
+            &agent("a"),
+            "memory.create",
+            note("New", "still writable", None),
+        )
+        .unwrap();
+    }
+}
