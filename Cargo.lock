@@ -3447,11 +3447,15 @@ name = "portable-desktop"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "muda",
+ "objc2",
+ "objc2-app-kit",
  "open",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
  "tauri-plugin-single-instance",
+ "tray-icon",
 ]
 
 [[package]]

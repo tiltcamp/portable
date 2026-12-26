@@ -16,3 +16,10 @@ open = "5.4.5"
 tauri = { version = "2.12.7", features = ["image-png", "tray-icon"] }
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2.5.5"
+
+# The versions Tauri itself uses, to reach the menu bar item it creates.
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.20.0", default-features = false }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSButton", "NSControl", "NSMenu", "NSResponder", "NSStatusBarButton", "NSStatusItem", "NSView"] }
+tray-icon = { version = "0.25.1", default-features = false }

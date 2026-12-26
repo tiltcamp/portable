@@ -16,11 +16,7 @@ use std::{
 };
 use tauri::{
     AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent, Wry,
-    image::Image,
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
-    tray::TrayIconBuilder,
-    webview::NewWindowResponse,
+    WindowEvent, Wry, image::Image, tray::TrayIconBuilder, webview::NewWindowResponse,
 };
 use tauri_plugin_autostart::ManagerExt;
 
@@ -78,35 +74,44 @@ fn main() {
     });
 }
 
+const OPEN: (&str, &str) = ("open", "Open Portable");
+const LOGIN: (&str, &str) = ("login", "Show This Icon at Login");
+const QUIT: (&str, &str) = ("quit", "Quit (Memory Stays On)");
+
 fn add_icon(app: &AppHandle) -> tauri::Result<()> {
     let at_login = app.autolaunch().is_enabled().unwrap_or(false);
-    let open = MenuItem::with_id(app, "open", "Open Portable", true, None::<&str>)?;
-    let login = CheckMenuItem::with_id(
-        app,
-        "login",
-        "Show This Icon at Login",
-        true,
-        at_login,
-        None::<&str>,
-    )?;
-    let quit = MenuItem::with_id(app, "quit", "Quit (Memory Stays On)", true, None::<&str>)?;
-    let line = || PredefinedMenuItem::separator(app);
-    let menu = Menu::with_items(app, &[&open, &line()?, &login, &line()?, &quit])?;
+    let icon = TrayIconBuilder::new().tooltip("Portable");
 
     // macOS recolors a plain shape to suit the menu bar. Elsewhere, use color.
-    let icon = if cfg!(target_os = "macos") {
-        Image::from_bytes(include_bytes!("../icons/menu-bar.png"))?
-    } else {
-        Image::from_bytes(include_bytes!("../icons/32x32.png"))?
+    #[cfg(target_os = "macos")]
+    let (icon, check_login) = (
+        icon.icon(Image::from_bytes(include_bytes!("../icons/menu-bar.png"))?)
+            .icon_as_template(true),
+        mac_menu::check_login,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (icon, check_login) = {
+        use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+        let item = |(id, text)| MenuItem::with_id(app, id, text, true, None::<&str>);
+        let line = || PredefinedMenuItem::separator(app);
+        let login = CheckMenuItem::with_id(app, LOGIN.0, LOGIN.1, true, at_login, None::<&str>)?;
+        let menu = Menu::with_items(
+            app,
+            &[&item(OPEN)?, &line()?, &login, &line()?, &item(QUIT)?],
+        )?;
+        (
+            icon.icon(Image::from_bytes(include_bytes!("../icons/32x32.png"))?)
+                .menu(&menu),
+            move |checked| {
+                let _ = login.set_checked(checked);
+            },
+        )
     };
-    TrayIconBuilder::new()
-        .icon(icon)
-        .icon_as_template(true)
-        .tooltip("Portable")
-        .menu(&menu)
+
+    let icon = icon
         .on_menu_event(move |app, event| match event.id().as_ref() {
-            "open" => show(app),
-            "login" => {
+            id if id == OPEN.0 => show(app),
+            id if id == LOGIN.0 => {
                 let start = app.autolaunch();
                 let wanted = !start.is_enabled().unwrap_or(false);
                 let _ = if wanted {
@@ -115,13 +120,68 @@ fn add_icon(app: &AppHandle) -> tauri::Result<()> {
                     start.disable()
                 };
                 // Show what is true, even if that didn't work.
-                let _ = login.set_checked(start.is_enabled().unwrap_or(false));
+                check_login(start.is_enabled().unwrap_or(false));
             }
-            "quit" => app.exit(0),
+            id if id == QUIT.0 => app.exit(0),
             _ => {}
         })
         .build(app)?;
+    #[cfg(target_os = "macos")]
+    icon.with_inner_tray_icon(move |icon| mac_menu::attach(icon, at_login))??;
+    #[cfg(not(target_os = "macos"))]
+    drop(icon);
     Ok(())
+}
+
+/// Gives macOS the menu to open by itself.
+///
+/// Tauri instead waits for a click and then imitates another, which macOS
+/// ignores while a full-screen app is showing:
+/// <https://github.com/tauri-apps/tray-icon/issues/251>
+#[cfg(target_os = "macos")]
+mod mac_menu {
+    use super::{LOGIN, OPEN, QUIT};
+    use muda::{CheckMenuItem, ContextMenu, Menu, MenuItem, PredefinedMenuItem};
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSMenu;
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// Lives as long as the icon. Menus belong to the main thread.
+        static MENU: RefCell<Option<(Menu, CheckMenuItem)>> = const { RefCell::new(None) };
+    }
+
+    pub fn attach(icon: &tray_icon::TrayIcon, at_login: bool) -> tauri::Result<()> {
+        let main_thread = MainThreadMarker::new().expect("Tauri runs this on the main thread");
+        let item = |(id, text)| MenuItem::with_id(id, text, true, None);
+        let line = PredefinedMenuItem::separator;
+        let login = CheckMenuItem::with_id(LOGIN.0, LOGIN.1, true, at_login, None);
+        let menu = Menu::with_items(&[&item(OPEN), &line(), &login, &line(), &item(QUIT)])?;
+        if let Some(status_item) = icon.ns_status_item() {
+            // Tauri's view over the button would keep the clicks for itself.
+            if let Some(button) = status_item.button(main_thread) {
+                for view in button.subviews() {
+                    if view.class().name().to_bytes() == b"TaoTrayTarget" {
+                        view.removeFromSuperview();
+                    }
+                }
+            }
+            // SAFETY: `menu` owns this NSMenu and is still alive. The status
+            // item then keeps its own reference.
+            let ns_menu = unsafe { menu.ns_menu().cast::<NSMenu>().as_ref() };
+            status_item.setMenu(ns_menu);
+        }
+        MENU.set(Some((menu, login)));
+        Ok(())
+    }
+
+    pub fn check_login(checked: bool) {
+        MENU.with_borrow(|menu| {
+            if let Some((_, login)) = menu {
+                login.set_checked(checked);
+            }
+        });
+    }
 }
 
 /// Once, so that turning it off lasts.
