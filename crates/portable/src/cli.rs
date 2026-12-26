@@ -162,7 +162,7 @@ pub fn run() -> Result<()> {
             service,
         } => {
             if service {
-                service::detach_console();
+                service::detach_console()?;
             }
             let result = server::serve(&home, port, passphrase_file.as_deref());
             if service {

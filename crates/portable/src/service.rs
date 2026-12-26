@@ -150,17 +150,48 @@ pub fn report(home: &Path, result: &Result<()>) {
     }
 }
 
-/// Task Scheduler gives console programs a window. Let go of it.
-pub fn detach_console() {
+/// Task Scheduler gives console programs a window. Let go of it. Call this
+/// before opening any files or starting threads.
+///
+/// Letting go closes the console's handles, and Windows soon reuses their
+/// numbers for other files. Rust and C both remember the old numbers for
+/// output, so a later message would be written into whatever file got one:
+/// this once damaged the database. So fill those numbers with the null device
+/// before anything else can take them.
+pub fn detach_console() -> Result<()> {
     #[cfg(windows)]
     {
+        use std::{ffi::c_void, os::windows::io::IntoRawHandle};
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn FreeConsole() -> i32;
+            fn GetStdHandle(which: u32) -> *mut c_void;
+            fn GetHandleInformation(handle: *mut c_void, flags: *mut u32) -> i32;
         }
-        // SAFETY: takes no arguments, and failing (no console) is harmless.
+        // SAFETY: these take plain values, and accept handles that are closed.
+        let standard = [-10i32, -11, -12].map(|n| unsafe { GetStdHandle(n as u32) });
+        let in_use = |handle: *mut c_void| {
+            let mut flags = 0;
+            handle.is_null()
+                || handle as isize == -1
+                || unsafe { GetHandleInformation(handle, &mut flags) } != 0
+        };
         unsafe { FreeConsole() };
+        for _ in 0..4096 {
+            if standard.into_iter().all(in_use) {
+                return Ok(());
+            }
+            let null = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("NUL")?;
+            // Deliberately never closed.
+            let _ = null.into_raw_handle();
+        }
+        bail!("could not safely detach from the console");
     }
+    #[cfg(not(windows))]
+    Ok(())
 }
 
 fn utf8(path: &Path) -> Result<&str> {
@@ -373,14 +404,18 @@ mod platform {
     }
 
     pub fn unregister(service: &Service) -> Result<()> {
-        // Fails when it isn't running, which is fine.
-        let _ = run("schtasks", &["/End", "/TN", &service.label]);
-        run("schtasks", &["/Delete", "/F", "/TN", &service.label])?;
-        // Ending returns before the process is gone, and its file stays locked.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline && runtime::lock(&service.home).is_err() {
+        // Windows can ignore a request to stop a task that has only just
+        // started, and the process outlives the request by a moment. Its lock
+        // on the data directory is what says it is really gone.
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while runtime::lock(&service.home).is_err() {
+            if Instant::now() > deadline {
+                bail!("the running server did not stop");
+            }
+            let _ = run("schtasks", &["/End", "/TN", &service.label]);
             std::thread::sleep(Duration::from_millis(100));
         }
+        run("schtasks", &["/Delete", "/F", "/TN", &service.label])?;
         Ok(())
     }
 }
@@ -397,5 +432,60 @@ mod platform {
     }
     pub fn unregister(_: &Service) -> Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::{io::Write, os::windows::process::CommandExt, path::Path, process::Command};
+
+    const RESULT: &str = "PORTABLE_TEST_DETACH_RESULT";
+
+    /// Runs itself again in a real console window, as Task Scheduler would.
+    #[test]
+    fn output_after_detaching_never_lands_in_a_file() {
+        let Some(result) = std::env::var_os(RESULT) else {
+            let dir = tempfile::tempdir().unwrap();
+            let result = dir.path().join("result");
+            let name = "service::tests::output_after_detaching_never_lands_in_a_file";
+            let exe = std::env::current_exe().unwrap();
+            // `start` needs its window title quoted, which `args` wouldn't do.
+            Command::new("cmd")
+                .raw_arg(format!(
+                    "/C start \"test\" /WAIT \"{}\" --exact {name} --nocapture",
+                    exe.display()
+                ))
+                .env(RESULT, &result)
+                .status()
+                .unwrap();
+            assert_eq!(std::fs::read_to_string(&result).unwrap(), "clean");
+            return;
+        };
+        super::detach_console().unwrap();
+        // Enough files to pick up any handle number that was just freed.
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..64).map(|n| dir.path().join(n.to_string())).collect();
+        let files: Vec<_> = paths
+            .iter()
+            .map(|p| std::fs::File::create(p).unwrap())
+            .collect();
+        let _ = std::io::stdout().write_all(b"rust stdout\n");
+        let _ = std::io::stderr().write_all(b"rust stderr\n");
+        for fd in [1, 2] {
+            // SAFETY: writes four bytes from a static string.
+            unsafe { libc::write(fd, c"C io".as_ptr().cast(), 4) };
+        }
+        drop(files);
+        let dirty: Vec<_> = paths
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let verdict = if dirty.is_empty() {
+            "clean".into()
+        } else {
+            format!("{dirty:?}")
+        };
+        std::fs::write(Path::new(&result), verdict).unwrap();
     }
 }
