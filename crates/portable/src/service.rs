@@ -136,8 +136,8 @@ impl Service {
         let copying = || format!("copying Portable to {}", self.binary.display());
         std::fs::copy(&current, &staged).with_context(copying)?;
         // A browser marks what it downloads, and the copy inherits that. macOS
-        // then holds the service until someone answers a question it never
-        // shows. Whoever ran this command has already chosen to trust it.
+        // then holds the service until someone answers a dialog, by when this
+        // command has given up. Whoever ran it has already chosen to trust it.
         #[cfg(target_os = "macos")]
         let _ = Command::new("/usr/bin/xattr")
             .args(["-d", "com.apple.quarantine"])
