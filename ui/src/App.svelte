@@ -3,7 +3,7 @@
   import { api, message, session, signIn, type Dreaming, type ListInput, type Listing } from "./lib/api.svelte";
   import { projectName } from "./lib/format";
   import { href, router, type Section } from "./lib/router.svelte";
-  import Apps from "./Apps.svelte";
+  import Settings from "./Settings.svelte";
   import DreamingPage from "./Dreaming.svelte";
   import MemoryList from "./MemoryList.svelte";
   import MemoryView from "./MemoryView.svelte";
@@ -21,7 +21,7 @@
   const route = $derived(router.route);
   const section = $derived(route.section);
   const key = $derived(href(section));
-  const wide = $derived(section.kind === "apps" || section.kind === "dreaming");
+  const wide = $derived(section.kind === "settings" || section.kind === "dreaming");
 
   // `portable open` lands here with a single-use code.
   async function redeem() {
@@ -39,7 +39,7 @@
   async function refresh() {
     const s = router.route.section;
     const input: ListInput =
-      s.kind === "project" ? { project: s.name } : { filter: s.kind === "apps" || s.kind === "dreaming" ? "all" : s.kind };
+      s.kind === "project" ? { project: s.name } : { filter: s.kind === "settings" || s.kind === "dreaming" ? "all" : s.kind };
     const request = ++latest;
     try {
       const [result, state] = await Promise.all([api.list(input, limit), api.dreaming()]);
@@ -86,7 +86,7 @@
 <svelte:window onhashchange={redeem} />
 
 {#snippet link(target: Section, label: string, count?: number, title?: string)}
-  <a href={href(target)} {title} aria-current={href(target) === key ? "page" : undefined}>
+  <a href={href(target)} {title} aria-current={href(target) === key || (target.kind === "settings" && section.kind === "settings") ? "page" : undefined}>
     <span>{label}</span>
     {#if count}<span class="count">{count}</span>{/if}
   </a>
@@ -108,11 +108,11 @@
       <div class="spacer"></div>
       {@render link({ kind: "deleted" }, "Deleted", listing?.deleted)}
       {@render link({ kind: "dreaming" }, "Dreaming", dreaming?.questions)}
-      {@render link({ kind: "apps" }, "Connected apps")}
+      {@render link({ kind: "settings", tab: "apps" }, "Settings")}
     </nav>
 
-    {#if section.kind === "apps"}
-      <main class="wide"><Apps /></main>
+    {#if section.kind === "settings"}
+      <main class="wide"><Settings tab={section.tab} /></main>
     {:else if section.kind === "dreaming"}
       <main class="wide"><DreamingPage status={dreaming} changed={refresh} /></main>
     {:else}

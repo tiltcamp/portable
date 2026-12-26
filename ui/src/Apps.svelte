@@ -87,9 +87,8 @@
   }
 </script>
 
-<div class="page">
-  <h1>Connected apps</h1>
-  <p class="muted">Each app gets its own key, so you can disconnect one without affecting the rest.</p>
+<div>
+  <p class="muted">These apps can use your memory. Each gets its own key, so you can disconnect one without affecting the rest.</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
   {#if connected}
@@ -195,8 +194,6 @@
 {/if}
 
 <style>
-  .page { max-width: 680px; margin: 0 auto; padding: 40px 32px 80px; }
-  h1 { font: 600 28px/1.25 var(--prose); margin-bottom: 4px; }
   h2 { font-size: 16px; }
   ul { margin: 24px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
   li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -208,5 +205,4 @@
   .choice:has(:checked) { border-color: var(--accent); background: var(--tint); }
   .choice:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .choice input { width: auto; accent-color: var(--accent); }
-  @media (max-width: 860px) { .page { padding: 20px 20px 60px; } }
 </style>

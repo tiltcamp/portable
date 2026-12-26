@@ -18,7 +18,7 @@ mise run build
 ./target/release/portable open               # view memories and connect apps
 ```
 
-The Connected apps page sets up Claude Code, Claude Desktop and Codex with one click, as does
+The Connected apps page, under Settings, sets up Claude Code, Claude Desktop and Codex with one click, as does
 `portable app connect`. Both edit those apps' own settings files, and disconnecting undoes it.
 
 There is also a desktop app, with a window and a menu bar icon, that installs and upgrades the
@@ -49,9 +49,15 @@ AI to tidy them, now or automatically about once a day. It joins duplicates, rem
 memories easier to find, and asks you about anything only you can settle. Each change comes with a
 reason and can be undone. You can also ask any connected app to "tidy my memory".
 
-It is off until you choose an AI, because your memories are sent to it: Claude Code or Codex if you
-have them, which count towards your plan; Ollama or LM Studio, which stay on your computer; or a
-service you have a key for.
+It is off until you choose an AI under Settings, because your memories are sent to it.
+
+### AIs that Portable may use
+
+Settings shows which AI apps you have, your plan with each and how much of it is left. Portable can
+use Claude Code and Codex, which count towards your plan; Ollama and LM Studio, which stay on your
+computer; and services you have a key for. Allow several, and it uses the first available or the
+plan with the most left, and moves on if one fails. What it does by itself leaves the last 20% of
+your plans for you.
 
 ## How it fits together
 
@@ -65,7 +71,7 @@ service you have a key for.
 
 Two parts are for when Portable itself needs an AI:
 
-- `crates/portable/src/ai.rs` asks whichever one the user chose for JSON of a given shape. AI apps
+- `crates/portable/src/ai.rs` picks one the user allows and asks it for JSON of a given shape. AI apps
   are run without a window; services and local models go through
   [genai](https://github.com/jeremychone/rust-genai). To support another, add an entry to a list
   there. An app must be able to run without tools and without saving the conversation.

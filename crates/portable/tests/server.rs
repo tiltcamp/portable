@@ -807,17 +807,17 @@ fn dreams_with_a_service() {
             .is_err()
     );
     let away = json!({ "provider": "custom", "model": "m", "address": "http://example.com/v1" });
-    assert!(s.owner("ai/choose", away).unwrap_err().contains("https"));
+    assert!(s.owner("ai/add", away).unwrap_err().contains("https"));
 
     let reply = json!({ "model": "m", "choices": [{ "index": 0, "finish_reason": "stop",
         "message": { "role": "assistant", "content": format!("Sure:\n```json\n{MERGE}\n```") } }] });
     let (address, sent) = service(reply);
     let choice = |key: Option<&str>| json!({ "provider": "custom", "model": "m", "address": address, "key": key });
-    s.owner("ai/choose", choice(Some("sk-secret"))).unwrap();
+    s.owner("ai/add", choice(Some("sk-secret"))).unwrap();
     // Choosing again without the key keeps it, and nothing shows it.
-    s.owner("ai/choose", choice(None)).unwrap();
+    s.owner("ai/add", choice(None)).unwrap();
     let list = s.owner("ai/list", json!({})).unwrap();
-    assert_eq!(list["chosen"]["has_key"], true);
+    assert_eq!(list["chosen"][0]["has_key"], true);
     assert!(!list.to_string().contains("sk-secret"));
 
     let dream = s.dream();
@@ -850,7 +850,7 @@ fn only_the_user_controls_dreaming() {
     let auth = format!("Bearer {}", s.token("A", &[]));
     for path in [
         "ai/list",
-        "ai/choose",
+        "ai/add",
         "dreaming/start",
         "dream/list",
         "dream/undo",
@@ -876,7 +876,7 @@ fn dreams_with_an_app_on_this_computer() {
     };
     let heard = s.home.path().join("heard");
     let log = format!(
-        "printf '%s ' \"$@\" > {0}\n/bin/cat >> {0}\n",
+        "[ $1 = app-server ] && exit 1\nprintf '%s ' \"$@\" > {0}\n/bin/cat >> {0}\n",
         heard.display()
     );
     let heard = || std::fs::read_to_string(&heard).unwrap();
@@ -884,11 +884,12 @@ fn dreams_with_an_app_on_this_computer() {
     // Each reports trouble its own way.
     let failed = r#"{"is_error":true,"result":"Please run /login"}"#;
     install("claude", &format!("{log}echo '{failed}'; exit 1"));
-    s.owner("ai/choose", json!({ "provider": "claude-code" }))
+    s.owner("ai/add", json!({ "provider": "claude-code" }))
         .unwrap();
     assert_eq!(s.dream()["error"], "Claude Code: Please run /login");
     install("codex", &format!("{log}echo 'out of credit' >&2; exit 1"));
-    s.owner("ai/choose", json!({ "provider": "codex" }))
+    s.owner("ai/add", json!({ "provider": "codex" })).unwrap();
+    s.owner("ai/remove", json!({ "provider": "claude-code" }))
         .unwrap();
     assert_eq!(s.dream()["error"], "Codex: out of credit");
     let said = heard();
@@ -899,8 +900,9 @@ fn dreams_with_an_app_on_this_computer() {
         "claude",
         &format!("{log}echo '{{\"structured_output\":{MERGE}}}'"),
     );
-    s.owner("ai/choose", json!({ "provider": "claude-code" }))
+    s.owner("ai/add", json!({ "provider": "claude-code" }))
         .unwrap();
+    // Codex still fails, so it moves on to the next.
     let dream = s.dream();
     assert_eq!(
         (&dream["error"], &dream["thinker"]),
@@ -910,4 +912,64 @@ fn dreams_with_an_app_on_this_computer() {
     assert!(heard().contains("--no-session-persistence"));
     let history = s.owner("dream/list", json!({})).unwrap();
     assert_eq!(history["dreams"].as_array().unwrap().len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn uses_the_plan_with_the_most_left() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Server::start();
+    s.coffee();
+    let folder = s.home.path().join("programs");
+    std::fs::create_dir(&folder).unwrap();
+    let install = |name: &str, script: &str| {
+        let path = folder.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    install(
+        "claude",
+        r#"case "$1" in
+        auth) echo '{"loggedIn":true,"subscriptionType":"pro","email":"me@example.com"}';;
+        *) echo '{"result":"Current session: 85% used · resets 4pm (UTC)"}';; esac"#,
+    );
+    install(
+        "codex",
+        &format!(
+            r#"if [ "$1" = exec ]; then echo '{MERGE}'; exit; fi
+        read hello; echo '{{"id":0,"result":{{}}}}'; read ready; read one; read two
+        echo '{{"method":"news"}}'
+        echo '{{"id":2,"result":{{"rateLimits":{{"primary":{{"usedPercent":30,"windowDurationMins":10080,"resetsAt":1800834626}},"secondary":null}}}}}}'
+        echo '{{"id":1,"result":{{"account":{{"type":"chatgpt","planType":"plus"}}}}}}'
+        read forever"#
+        ),
+    );
+    let accounts = s.owner("ai/accounts", json!({})).unwrap()["accounts"].clone();
+    assert_eq!(
+        accounts["claude-code"],
+        json!({ "signed_in": true, "plan": "Pro", "left": 15.0,
+                "limits": [{ "name": "Session", "used": 85.0, "resets": "4pm" }] })
+    );
+    assert_eq!(
+        (&accounts["codex"]["plan"], &accounts["codex"]["left"]),
+        (&json!("Plus"), &json!(70.0))
+    );
+    assert_eq!(accounts["codex"]["limits"][0]["name"], "Week");
+
+    for provider in ["claude-code", "codex"] {
+        s.owner("ai/add", json!({ "provider": provider })).unwrap();
+    }
+    let order = |balance: bool, order: [&str; 2]| {
+        s.owner("ai/arrange", json!({ "order": order, "balance": balance }))
+            .unwrap();
+        s.owner("ai/list", json!({})).unwrap()["chosen"][0]["provider"].clone()
+    };
+    assert_eq!(order(false, ["codex", "claude-code"]), "codex");
+    assert_eq!(order(true, ["claude-code", "codex"]), "claude-code");
+    // The first has less left, so the second gets the work.
+    let dream = s.dream();
+    assert_eq!(
+        (&dream["error"], &dream["thinker"]),
+        (&Value::Null, &json!("Codex"))
+    );
 }

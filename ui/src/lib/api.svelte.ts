@@ -77,7 +77,18 @@ export interface Choice {
 }
 export interface Providers {
   providers: Provider[];
-  chosen: (Choice & { name: string; has_key: boolean }) | null;
+  /** Installed, but Portable can't use them. */
+  unsupported: { name: string; why: string }[];
+  /** The ones it may use, first choice first. */
+  chosen: (Choice & { name: string; has_key: boolean })[];
+  balance: boolean;
+}
+/** What an app says about the user's account with it. */
+export interface Account {
+  signed_in: boolean | null;
+  plan: string | null;
+  limits: { name: string; used: number; resets: string | number | null }[];
+  left: number | null;
 }
 export interface Dreaming {
   automatic: boolean;
@@ -194,7 +205,10 @@ export const api = {
   disconnect: (app: string) => call("app/disconnect", { app }),
   providers: () => call<Providers>("ai/list"),
   models: (choice: Choice) => call<{ models: string[] }>("ai/models", choice).then((r) => r.models),
-  choose: (choice: Choice) => call<Dreaming>("ai/choose", choice),
+  accounts: () => call<{ accounts: Record<string, Account>; reserve: number }>("ai/accounts"),
+  addAi: (choice: Choice) => call("ai/add", choice),
+  removeAi: (provider: string) => call("ai/remove", { provider }),
+  arrangeAi: (order: string[], balance: boolean) => call("ai/arrange", { order, balance }),
   dreaming: () => call<Dreaming>("dreaming/status"),
   automatic: (automatic: boolean) => call<Dreaming>("dreaming/configure", { automatic }),
   dream: () => call<Dreaming>("dreaming/start"),

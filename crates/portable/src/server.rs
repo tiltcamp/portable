@@ -254,7 +254,7 @@ async fn connect_app(
     }
 }
 
-/// Choosing an AI for Portable's own use, and dreaming with it.
+/// The AIs that Portable itself may use, and dreaming.
 async fn think(
     State(app): State<App>,
     request: Uri,
@@ -268,14 +268,21 @@ async fn think(
     struct Automatic {
         automatic: bool,
     }
+    #[derive(serde::Deserialize)]
+    struct Which {
+        provider: String,
+    }
     if let Err(e) = caller.require(Scope::Admin) {
         return respond(Err(e));
     }
     let work = async {
         match request.path().trim_start_matches("/api/v1/") {
             "ai/list" => return ai::list(&app.store).await,
+            "ai/accounts" => return ai::accounts(&app.home).await,
             "ai/models" => return ai::models(&app.store, parse(input)?).await,
-            "ai/choose" => parse::<ai::Choice>(input)?.save(&app.store)?,
+            "ai/add" => ai::Allowed::add(&app.store, parse(input)?)?,
+            "ai/remove" => ai::Allowed::remove(&app.store, &parse::<Which>(input)?.provider)?,
+            "ai/arrange" => ai::Allowed::arrange(&app.store, parse(input)?)?,
             "dreaming/status" => {}
             "dreaming/configure" => app
                 .dreaming

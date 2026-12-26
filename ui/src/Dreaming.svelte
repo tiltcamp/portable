@@ -2,7 +2,6 @@
   import { api, message, type Dream, type DreamItem, type Dreaming, type Providers } from "./lib/api.svelte";
   import { ago, exact } from "./lib/format";
   import { href } from "./lib/router.svelte";
-  import AiPicker from "./AiPicker.svelte";
 
   let { status, changed }: { status: Dreaming | null; changed: () => Promise<void> } = $props();
 
@@ -10,13 +9,12 @@
 
   let ai = $state.raw<Providers | null>(null);
   let dreams = $state.raw<Dream[] | null>(null);
-  let picking = $state(false);
   let error = $state("");
   let answers = $state<Record<number, string>>({});
 
   const running = $derived(status?.running ?? false);
   const questions = $derived(dreams?.flatMap((d) => d.items.filter((i) => i.open)) ?? []);
-  const service = $derived(ai?.providers.find((p) => p.id === ai!.chosen?.provider)?.kind);
+  const names = $derived(new Intl.ListFormat(undefined, { type: "disjunction" }).format(ai?.chosen.map((c) => c.name) ?? []));
 
   /** Runs something that changes what is shown here. */
   async function act(work: () => Promise<unknown>) {
@@ -91,25 +89,16 @@
   <p class="muted">While you're away, an AI can tidy your memories: join up duplicates, clear out clutter and make things easier to find. You can undo anything it does.</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-  {#if ai && (picking || !ai.chosen)}
+  {#if ai && !ai.chosen.length}
     <section>
-      <AiPicker
-        {ai}
-        done={async () => {
-          await load();
-          picking = false;
-        }}
-        cancel={ai.chosen ? () => (picking = false) : undefined}
-      />
+      <p>It needs an AI to do the thinking, such as one you already have.</p>
+      <div><a class="button primary" href={href({ kind: "settings", tab: "ai" })}>Choose an AI</a></div>
     </section>
-  {:else if ai?.chosen}
+  {:else if ai}
     <section>
       <div class="row">
         <button class="primary" disabled={running} onclick={() => act(api.dream)}>{running ? "Dreaming…" : "Dream now"}</button>
-        <span class="muted">
-          with {ai.chosen.name}{service === "local" ? ", on this computer" : ""}
-          <button class="quiet" disabled={running} onclick={() => (picking = true)}>Change</button>
-        </span>
+        <span class="muted">with {names}. <a href={href({ kind: "settings", tab: "ai" })}>Change</a></span>
       </div>
       <label class="row">
         <input type="checkbox" checked={status?.automatic} onchange={(e) => act(() => api.automatic(e.currentTarget.checked))} />
@@ -148,7 +137,7 @@
   {#each dreams ?? [] as d (d.id)}
     {#if d.items.some((i) => !i.open) || d.error || !d.items.length}
       <section class="dream">
-        <h2>{exact(d.at)} <span class="small muted" title={exact(d.at)}>{ago(d.at)}, by {d.thinker}</span></h2>
+        <h2>{exact(d.at)} <span class="small muted" title={exact(d.at)}>{ago(d.at)}{d.thinker && `, by ${d.thinker}`}</span></h2>
         {#if d.error}
           <p class="error">It didn't finish. {d.error}</p>
         {:else if !d.items.length}

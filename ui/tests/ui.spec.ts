@@ -151,7 +151,7 @@ test("a hostile memory can't run code, phone home or fake the page", async ({ pa
 
 test("connect and disconnect an app", async ({ page, portable, request }) => {
   await page.goto(portable.link());
-  await page.getByRole("link", { name: "Connected apps" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
   await page.getByText("Codex", { exact: true }).click();
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const command = await page.getByText("export PORTABLE_TOKEN=").innerText();
@@ -174,7 +174,7 @@ test("connect an app in one click", async ({ page, portable }) => {
   mkdirSync(folder, { recursive: true });
   const settings = () => readFileSync(join(folder, "config.toml"), "utf8");
   await page.goto(portable.link());
-  await page.getByRole("link", { name: "Connected apps" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Connect Codex", exact: true }).click();
   await expect(page.getByText("Codex is connected.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Connect Codex", exact: true })).toBeHidden();
@@ -187,7 +187,7 @@ test("connect an app in one click", async ({ page, portable }) => {
 
 test("Claude Desktop gets settings that work", async ({ page, portable }) => {
   await page.goto(portable.link());
-  await page.getByRole("link", { name: "Connected apps" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
   await page.getByText("Claude Desktop", { exact: true }).click();
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const { command, args, env } = JSON.parse(await page.getByText('"mcpServers"').innerText())
@@ -290,11 +290,10 @@ test("dream, answer a question, and undo", async ({ page, portable }) => {
   writeFileSync(join(folder, "claude"), `#!/bin/sh\necho '${JSON.stringify({ structured_output: plan })}'`, { mode: 0o700 });
 
   await page.getByRole("link", { name: "Dreaming" }).click();
-  await page.getByLabel("AI to use").selectOption("OpenAI API");
-  await page.getByLabel("Model").fill("m");
-  await expect(page.getByLabel("Key")).toHaveAttribute("required");
-  await page.getByLabel("AI to use").selectOption("Claude Code");
+  await page.getByRole("link", { name: "Choose an AI" }).click();
   await page.getByRole("button", { name: "Use Claude Code" }).click();
+  await page.getByRole("link", { name: "Dreaming" }).click();
+  await expect(page.getByText("with Claude Code")).toBeVisible();
   await page.getByLabel("Dream automatically").check();
   await page.getByRole("button", { name: "Dream now" }).click();
 
@@ -311,4 +310,38 @@ test("dream, answer a question, and undo", async ({ page, portable }) => {
   expect(portable.cli("memory", "open").memories).toHaveLength(5);
   await page.reload();
   await expect(page.getByLabel("Dream automatically")).toBeChecked();
+});
+
+test("choose AIs, their order, and how to pick", async ({ page, portable }) => {
+  const folder = join(portable.home, "programs");
+  mkdirSync(folder);
+  const install = (name: string, script: string) => writeFileSync(join(folder, name), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+  install("claude", `if [ "$1" = auth ]; then echo '{"loggedIn":true,"subscriptionType":"max"}'; else echo '{"result":"Current week (all models): 40% used · resets Dec 29 at 4am (UTC)"}'; fi`);
+  install("codex", `read a; echo '{"id":0}'; echo '{"id":1,"result":{"account":null}}'; echo '{"id":2}'; read b`);
+  install("agy", "exit 1");
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "AI", exact: true }).click();
+  await expect(page.getByText("Max plan")).toBeVisible();
+  await expect(page.getByText("60% left, resets Dec 29 at 4am")).toBeVisible();
+  await expect(page.getByText("Not signed in")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use Codex" })).toBeDisabled();
+  await expect(page.getByText("unencrypted copy")).toBeVisible();
+  await page.getByRole("button", { name: "Use Claude Code" }).click();
+
+  await page.getByRole("button", { name: "Add an online service" }).click();
+  await page.getByLabel("Service", { exact: true }).selectOption("OpenAI API");
+  await page.getByLabel("Key", { exact: true }).fill("sk-x");
+  await page.getByLabel("Model").fill("some-model");
+  await page.getByRole("button", { name: "Use OpenAI API" }).click();
+  const allowed = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /Stop using/ }) });
+  await expect(allowed).toHaveCount(2);
+  await page.getByRole("button", { name: "Move OpenAI API up" }).click();
+  await expect(allowed.first()).toContainText("OpenAI API");
+  await page.getByLabel("Use whichever plan has the most left").check();
+  await page.reload();
+  await expect(allowed.first()).toContainText("some-model");
+  await expect(page.getByLabel("Use whichever plan has the most left")).toBeChecked();
+  await page.getByRole("button", { name: "Stop using OpenAI API" }).click();
+  await expect(allowed).toHaveCount(1);
 });

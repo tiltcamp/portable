@@ -1,7 +1,7 @@
-//! Runs dreaming by itself, with the AI the user chose, while things are quiet.
+//! Runs dreaming by itself while things are quiet.
 
-use crate::ai::{Choice, Request};
-use anyhow::{Context, Result, bail};
+use crate::ai::{self, Allowed, Request, Unavailable};
+use anyhow::{Result, bail};
 use portable_core::{Caller, Store, dream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -66,53 +66,56 @@ impl Dreaming {
     }
 
     pub fn set_automatic(&self, automatic: bool) -> Result<()> {
-        if automatic && Choice::load(&self.store)?.is_none() {
+        if automatic && Allowed::load(&self.store)?.is_empty() {
             bail!("choose an AI first");
         }
         self.store.set_setting(SETTING, &Settings { automatic })?;
         Ok(())
     }
 
-    /// Starts one, unless one is already going.
+    /// Starts one because the user asked, unless one is already going.
     pub fn start(&self) -> Result<()> {
-        let choice = Choice::load(&self.store)?.context("choose an AI first")?;
+        if Allowed::load(&self.store)?.is_empty() {
+            bail!("choose an AI first");
+        }
         if self.store.dream_state()?.memories == 0 {
             bail!("there are no memories yet");
         }
-        if self.running.swap(true, Ordering::SeqCst) {
-            return Ok(());
+        if let Some(running) = self.begin() {
+            let this = self.clone();
+            tokio::spawn(async move {
+                let _running = running;
+                if let Err(e) = this.dream(false).await {
+                    let _ = this.store.dream_failed("", &format!("{e:#}"));
+                }
+            });
         }
-        let running = Running(self.running.clone());
-        let this = self.clone();
-        tokio::spawn(async move {
-            let _running = running;
-            let name = choice.name();
-            if let Err(e) = this.dream(&choice, &name).await {
-                let _ = this.store.dream_failed(&name, &format!("{e:#}"));
-            }
-        });
         Ok(())
     }
 
-    async fn dream(&self, choice: &Choice, name: &str) -> Result<()> {
-        let (store, capacity) = (self.store.clone(), choice.capacity());
-        let material = tokio::task::spawn_blocking(move || store.gather(capacity)).await??;
-        let request = Request {
-            instructions: dream::INSTRUCTIONS,
-            input: serde_json::to_string(&material)?,
-            schema: dream::plan_schema(),
-        };
-        let answer = choice.ask(&self.home, request).await?;
-        let plan = serde_json::from_value(answer)
-            .with_context(|| format!("{name} answered in the wrong shape"))?;
-        let (store, name) = (self.store.clone(), name.to_string());
+    fn begin(&self) -> Option<Running> {
+        let busy = self.running.swap(true, Ordering::SeqCst);
+        (!busy).then(|| Running(self.running.clone()))
+    }
+
+    async fn dream(&self, background: bool) -> Result<()> {
+        let mut as_of = String::new();
+        let (plan, thinker) = ai::ask(&self.store, &self.home, background, |capacity| {
+            let material = self.store.gather(capacity)?;
+            as_of.clone_from(&material.as_of);
+            Ok(Request {
+                instructions: dream::INSTRUCTIONS,
+                input: serde_json::to_string(&material)?,
+                schema: dream::plan_schema(),
+            })
+        })
+        .await?;
         let caller = Caller {
             id: "dreaming".into(),
             name: "Dreaming".into(),
             scopes: Vec::new(),
         };
-        tokio::task::spawn_blocking(move || store.apply(&caller, &name, &material.as_of, plan))
-            .await??;
+        tokio::task::block_in_place(|| self.store.apply(&caller, &thinker, &as_of, plan))?;
         Ok(())
     }
 
@@ -128,8 +131,22 @@ impl Dreaming {
     pub async fn watch(self) {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            if self.due().unwrap_or(false) {
-                let _ = self.start();
+            if !self.due().unwrap_or(false) {
+                continue;
+            }
+            let Some(running) = self.begin() else {
+                continue;
+            };
+            match self.dream(true).await {
+                // The user's plans are nearly used up. They will reset.
+                Err(e) if e.is::<Unavailable>() => {
+                    drop(running);
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                }
+                Err(e) => {
+                    let _ = self.store.dream_failed("", &format!("{e:#}"));
+                }
+                Ok(()) => {}
             }
         }
     }

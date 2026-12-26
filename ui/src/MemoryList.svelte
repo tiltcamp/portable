@@ -95,7 +95,7 @@
             <p>Tell one of your AI apps something worth keeping, such as “Remember that I prefer short answers.”</p>
           {:else if connected === false}
             <p>Connect an app, then tell it something worth remembering.</p>
-            <p><a href={href({ kind: "apps" })}>Connect an app</a></p>
+            <p><a href={href({ kind: "settings", tab: "apps" })}>Connect an app</a></p>
           {/if}
         {:else}No memories here.{/if}
       </div>

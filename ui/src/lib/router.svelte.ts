@@ -1,9 +1,11 @@
 // The address bar holds where you are, so back, forward and reload just work.
-//   #/all  #/general  #/deleted  #/project/<name>  #/apps  #/dreaming
+//   #/all  #/general  #/deleted  #/project/<name>  #/dreaming
+//   #/settings/apps  #/settings/ai
 // followed by /m/<id> for an open memory or /new for a blank one.
 
 export type Section =
-  | { kind: "all" | "general" | "deleted" | "apps" | "dreaming" }
+  | { kind: "all" | "general" | "deleted" | "dreaming" }
+  | { kind: "settings"; tab: "apps" | "ai" }
   | { kind: "project"; name: string };
 
 export interface Route {
@@ -16,7 +18,8 @@ function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
   const kind = parts.shift();
   let section: Section = { kind: "all" };
-  if (kind === "general" || kind === "deleted" || kind === "apps" || kind === "dreaming") section = { kind };
+  if (kind === "general" || kind === "deleted" || kind === "dreaming") section = { kind };
+  if (kind === "settings") section = { kind, tab: parts.shift() === "ai" ? "ai" : "apps" };
   if (kind === "project" && parts.length) {
     const raw = parts.shift()!;
     try {
@@ -30,7 +33,10 @@ function parse(hash: string): Route {
 }
 
 export function href(section: Section, open: string | null = null) {
-  const base = section.kind === "project" ? `project/${encodeURIComponent(section.name)}` : section.kind;
+  const base =
+    section.kind === "project" ? `project/${encodeURIComponent(section.name)}`
+    : section.kind === "settings" ? `settings/${section.tab}`
+    : section.kind;
   return `#/${base}${open === "new" ? "/new" : open ? `/m/${open}` : ""}`;
 }
 
