@@ -45,6 +45,31 @@ pub struct MemoryIndex {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ProjectCount {
+    pub name: String,
+    pub count: i64,
+}
+
+/// One page of a full listing, with the totals needed to navigate it.
+#[derive(Debug, Serialize)]
+pub struct Listing {
+    pub memories: Vec<IndexEntry>,
+    /// Memories matching the filter, across all pages.
+    pub total: i64,
+    pub all: i64,
+    pub general: i64,
+    pub deleted: i64,
+    pub projects: Vec<ProjectCount>,
+}
+
+pub(crate) enum Filter {
+    All,
+    General,
+    Project(String),
+    Deleted,
+}
+
+#[derive(Debug, Serialize)]
 pub struct SearchHit {
     #[serde(flatten)]
     pub entry: IndexEntry,
@@ -344,6 +369,78 @@ impl Store {
         })
     }
 
+    /// Everything matching a filter, most recently changed first.
+    pub(crate) fn list(&self, filter: &Filter, limit: u32, offset: u32) -> Result<Listing> {
+        let (condition, project) = match filter {
+            Filter::All => ("deleted = 0 AND ?1 IS NULL", None),
+            Filter::General => ("deleted = 0 AND project IS ?1", None),
+            Filter::Project(p) => ("deleted = 0 AND project = ?1", normalize(p)),
+            Filter::Deleted => ("deleted = 1 AND ?1 IS NULL", None),
+        };
+        let conn = self.conn();
+        let memories = conn
+            .prepare(&format!(
+                "SELECT id, project, title, summary, updated_at FROM memories WHERE {condition}
+                 ORDER BY updated_at DESC, id DESC LIMIT ?2 OFFSET ?3"
+            ))?
+            .query_map(params![project, limit, offset], index_entry)?
+            .collect::<rusqlite::Result<_>>()?;
+        let total = conn.query_row(
+            &format!("SELECT count(*) FROM memories WHERE {condition}"),
+            [&project],
+            |r| r.get(0),
+        )?;
+        let (all, general, deleted) = conn.query_row(
+            "SELECT count(*) FILTER (WHERE deleted = 0),
+                    count(*) FILTER (WHERE deleted = 0 AND project IS NULL),
+                    count(*) FILTER (WHERE deleted = 1) FROM memories",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let projects = conn
+            .prepare(
+                "SELECT project, count(*) FROM memories
+                 WHERE deleted = 0 AND project IS NOT NULL GROUP BY project ORDER BY project",
+            )?
+            .query_map([], |r| {
+                Ok(ProjectCount {
+                    name: r.get(0)?,
+                    count: r.get(1)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Listing {
+            memories,
+            total,
+            all,
+            general,
+            deleted,
+            projects,
+        })
+    }
+
+    /// Destroys a memory and its whole history. This can't be undone.
+    pub(crate) fn erase(&self, id: &str) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("DELETE FROM memories_fts WHERE memory_id = ?1", [id])?;
+            if tx.execute("DELETE FROM memories WHERE id = ?1", [id])? == 0 {
+                return Err(Error::NotFound(format!("memory {id}")));
+            }
+            tx.execute("DELETE FROM revisions WHERE memory_id = ?1", [id])?;
+            tx.execute(&format!("INSERT INTO erased VALUES (?1, {NOW})"), [id])?;
+            // Drops words left in the search index by earlier edits.
+            tx.execute(
+                "INSERT INTO memories_fts (memories_fts) VALUES ('optimize')",
+                [],
+            )?;
+            Ok(())
+        })?;
+        // Old pages also linger in the write-ahead log until it is emptied.
+        self.conn()
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+
     pub(crate) fn search(
         &self,
         query: &str,
@@ -386,4 +483,72 @@ fn fts_query(raw: &str) -> Option<String> {
         .map(|w| format!("\"{w}\"*"))
         .collect();
     (!words.is_empty()).then(|| words.join(" OR "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Key;
+
+    /// Looks through every table, including the search index's own storage.
+    fn anywhere(store: &Store, needle: &str) -> bool {
+        let conn = store.conn();
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        tables.iter().any(|table| {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = stmt.column_count();
+            let mut rows = stmt.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                for i in 0..columns {
+                    let bytes = match row.get_ref(i).unwrap() {
+                        rusqlite::types::ValueRef::Text(b) | rusqlite::types::ValueRef::Blob(b) => {
+                            b
+                        }
+                        _ => continue,
+                    };
+                    if bytes.windows(needle.len()).any(|w| w == needle.as_bytes()) {
+                        return true;
+                    }
+                }
+            }
+            false
+        })
+    }
+
+    #[test]
+    fn erase_leaves_no_trace_of_any_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db"), &Key::Raw([1; 32])).unwrap();
+        let me = Caller::owner();
+        let draft = |body: &str| Draft {
+            project: None,
+            title: "t".into(),
+            summary: "s".into(),
+            body: body.into(),
+        };
+        let kept = store.create_memory(&me, draft("keepsake")).unwrap();
+        let m = store.create_memory(&me, draft("zanzibar")).unwrap();
+        store
+            .update_memory(&me, &m.id, &m.revision, |_| draft("quixotic"))
+            .unwrap();
+        // The index stores whole words, so this also proves the check can see them.
+        assert!(anywhere(&store, "zanzibar") && anywhere(&store, "quixot"));
+
+        store.erase(&m.id).unwrap();
+        assert!(!anywhere(&store, "zanzibar") && !anywhere(&store, "quixot"));
+        assert!(matches!(store.history(&m.id), Err(Error::NotFound(_))));
+        assert!(matches!(store.erase(&m.id), Err(Error::NotFound(_))));
+        assert_eq!(store.read_memory(&kept.id).unwrap().body, "keepsake");
+        assert_eq!(store.search("keepsake", None, 5).unwrap().len(), 1);
+        let wal = std::fs::metadata(dir.path().join("t.db-wal"))
+            .unwrap()
+            .len();
+        assert_eq!(wal, 0);
+    }
 }

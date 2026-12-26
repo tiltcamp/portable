@@ -1,6 +1,6 @@
 //! The command line: a client of the server's HTTP API.
 
-use crate::{runtime::Runtime, server, vault};
+use crate::{runtime::Runtime, server, vault, web};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
@@ -30,6 +30,12 @@ enum Command {
         #[arg(long, default_value_t = DEFAULT_PORT)]
         port: u16,
     },
+    /// Open Portable in your browser, signed in
+    Open {
+        /// Print the link instead; it works once, within two minutes
+        #[arg(long)]
+        print: bool,
+    },
     /// Check that the server is running
     Status,
     /// Read and change memories
@@ -53,6 +59,7 @@ enum Memory {
     Open(Project),
     /// Search the full text
     Search {
+        #[arg(allow_hyphen_values = true)]
         query: String,
         #[command(flatten)]
         project: Project,
@@ -63,12 +70,12 @@ enum Memory {
     Read { id: String },
     /// Save a new memory
     Create {
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         title: String,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         summary: String,
         /// Markdown text; `-` reads standard input
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         body: String,
         #[command(flatten)]
         project: Project,
@@ -79,12 +86,12 @@ enum Memory {
         /// The revision you last read
         #[arg(long)]
         base_revision: String,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         title: Option<String>,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         summary: Option<String>,
         /// Markdown text; `-` reads standard input
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         body: Option<String>,
         #[command(flatten)]
         project: Project,
@@ -99,6 +106,13 @@ enum Memory {
     History { id: String },
     /// Bring back an earlier version
     Restore { id: String, revision: String },
+    /// Destroy a memory and its history for good
+    Erase {
+        id: String,
+        /// Confirm; there is no undo
+        #[arg(long, required = true)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -133,6 +147,16 @@ pub fn run() -> Result<()> {
                 );
             }
             return Ok(());
+        }
+        Command::Open { print } => {
+            let api = Api::connect(Runtime::load(&home)?);
+            let code = api.call("session/code", json!({}))?;
+            let url = format!("{}/#code={}", api.base, text(&code, "code"));
+            if print {
+                println!("{url}");
+                return Ok(());
+            }
+            return web::launch(&home, &url);
         }
         Command::Memory(m) => m.into_request()?,
         Command::Client(c) => c.into_request(),
@@ -188,6 +212,7 @@ impl Memory {
                 json!({ "id": id, "base_revision": base_revision }),
             ),
             Memory::History { id } => ("memory/history", json!({ "id": id })),
+            Memory::Erase { id, yes: _ } => ("memory/erase", json!({ "id": id })),
             Memory::Restore { id, revision } => {
                 ("memory/restore", json!({ "id": id, "revision": revision }))
             }
@@ -355,6 +380,7 @@ fn show(operation: &str, result: &Value, base: &str) {
             }
         }
         "memory/delete" => println!("Deleted. Undo with `portable memory restore`."),
+        "memory/erase" => println!("Erased."),
         "client/list" => {
             for c in items(result, "clients") {
                 let state = if c["revoked_at"].is_null() {

@@ -204,7 +204,12 @@ fn strangers_are_turned_away() {
     let token = s.token("A", &[]);
     let auth = format!("Bearer {token}");
     let ok = ("Authorization", auth.as_str());
-    for path in ["/mcp", "/api/v1/memory/open", "/nonexistent"] {
+    for path in [
+        "/mcp",
+        "/api/v1/memory/open",
+        "/api/v1/session/code",
+        "/nonexistent",
+    ] {
         let status = |headers: &[(&str, &str)]| s.post(path, headers, &json!({})).0;
         assert_eq!(status(&[]), 401, "{path}: no token");
         assert_eq!(
@@ -324,4 +329,84 @@ fn only_one_server_and_private_files() {
         assert_eq!(mode(&s.home.path().canonicalize().unwrap()), 0o700);
         assert_eq!(mode(&s.home.path().join("runtime.json")), 0o600);
     }
+}
+
+#[test]
+fn browser_sign_in() {
+    let s = Server::start();
+    let ours = format!("http://127.0.0.1:{}", s.port);
+    let origin = ("Origin", ours.as_str());
+    let link = command(s.home.path())
+        .args(["open", "--print"])
+        .output()
+        .unwrap();
+    let link = String::from_utf8(link.stdout).unwrap();
+    let code = format!("Bearer {}", link.trim().split_once("#code=").unwrap().1);
+
+    // A thief on another site can't use the code, and trying doesn't burn it.
+    let theft = [
+        ("Authorization", code.as_str()),
+        ("Origin", "http://127.0.0.1:3000"),
+    ];
+    assert_eq!(s.post("/api/v1/session", &theft, &json!({})).0, 403);
+    let (status, body) = s.post(
+        "/api/v1/session",
+        &[("Authorization", &code), origin],
+        &json!({}),
+    );
+    assert_eq!(status, 200, "{body}");
+    let again = s.post(
+        "/api/v1/session",
+        &[("Authorization", &code), origin],
+        &json!({}),
+    );
+    assert_eq!(again.0, 401, "codes work once");
+
+    let token = serde_json::from_str::<Value>(&body).unwrap()["token"].clone();
+    let session = format!("Bearer {}", token.as_str().unwrap());
+    let auth = ("Authorization", session.as_str());
+    assert_eq!(
+        s.post("/api/v1/memory/list", &[auth, origin], &json!({})).0,
+        200
+    );
+    assert_eq!(
+        s.post("/mcp", &[auth, origin], &json!({})).0,
+        403,
+        "no pages on MCP"
+    );
+
+    // Agents can't sign themselves in as the owner.
+    let agent = format!("Bearer {}", s.token("A", &[]));
+    let minted = s.post(
+        "/api/v1/session/code",
+        &[("Authorization", &agent)],
+        &json!({}),
+    );
+    assert_eq!(minted.0, 403);
+}
+
+#[test]
+fn command_line_text_may_start_with_a_dash() {
+    let s = Server::start();
+    let list = "- one\n- two";
+    let m = s
+        .cli(&[
+            "memory",
+            "create",
+            "--title",
+            "-t",
+            "--summary",
+            "--s",
+            "--body",
+            list,
+        ])
+        .unwrap();
+    assert_eq!(
+        (&m["title"], &m["summary"], &m["body"]),
+        (&json!("-t"), &json!("--s"), &json!(list))
+    );
+    let found = s
+        .cli(&["memory", "search", "-two", "--limit", "5"])
+        .unwrap();
+    assert_eq!(found["results"][0]["id"], m["id"]);
 }

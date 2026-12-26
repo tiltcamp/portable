@@ -1,2 +1,5 @@
 target/
+ui/dist/
+ui/node_modules/
+ui/test-results/
 .DS_Store

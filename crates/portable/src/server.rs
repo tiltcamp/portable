@@ -1,24 +1,31 @@
 //! The one long-running process. It alone opens the database.
 
-use crate::{mcp, runtime, runtime::Runtime, vault};
+use crate::{
+    mcp, runtime,
+    runtime::Runtime,
+    vault,
+    web::{self, Sessions},
+};
 use anyhow::{Context, Result};
 use axum::{
     Json, Router,
     extract::{Path as UrlPath, Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use portable_core::{Caller, Error, Store, ops, ops::Operation};
+use portable_core::{Caller, Error, Scope, Store, ops, ops::Operation};
 use serde_json::{Value, json};
-use std::{net::Ipv4Addr, path::Path, sync::Arc};
+use std::{io::Write, net::Ipv4Addr, path::Path, sync::Arc};
 use subtle::ConstantTimeEq;
 
 #[derive(Clone)]
 struct App {
     store: Arc<Store>,
     owner_token: Arc<str>,
+    sessions: Arc<Sessions>,
+    home: Arc<Path>,
     port: u16,
 }
 
@@ -35,10 +42,13 @@ pub async fn serve(home: &Path, port: u16) -> Result<()> {
     let app = App {
         store: store.clone(),
         owner_token: runtime.owner_token.as_str().into(),
+        sessions: Arc::default(),
+        home: home.into(),
         port,
     };
     let router = Router::new()
         .route("/api/v1/status", get(status))
+        .route("/api/v1/session/code", post(issue_code))
         .route("/api/v1/{resource}/{action}", post(operation))
         .nest_service("/mcp", mcp::service(store, port))
         // Added last so it wraps every route, including unknown ones.
@@ -47,11 +57,15 @@ pub async fn serve(home: &Path, port: u16) -> Result<()> {
         .with_state(app);
 
     runtime.publish(home)?;
-    println!("Portable is running at http://127.0.0.1:{port}");
+    // Whoever started us may not be reading, so failing to print is fine.
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "Portable is running at http://127.0.0.1:{port}");
+    let _ = writeln!(out, "Run `portable open` to see your memories.");
     let result = axum::serve(listener, router)
         .with_graceful_shutdown(shutdown())
         .await;
     Runtime::remove(home);
+    web::forget_launch(home);
     Ok(result?)
 }
 
@@ -69,10 +83,21 @@ async fn shutdown() {
 }
 
 /// Every request passes through here before anything else sees it.
-async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Response {
+async fn guard(State(app): State<App>, request: Request, next: Next) -> Response {
+    let mut response = match admit(&app, request).await {
+        Ok(request) => next.run(request).await,
+        Err(response) => response,
+    };
+    web::harden(&mut response);
+    response
+}
+
+/// Attaches the caller's identity, or answers the request right away.
+async fn admit(app: &App, mut request: Request) -> Result<Request, Response> {
     let headers = request.headers();
+    let path = request.uri().path();
     // A website can point its own domain at 127.0.0.1 (DNS rebinding), but it
-    // can't make the browser send our Host or leave out its Origin.
+    // can't make the browser send our Host or hide its Origin.
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
@@ -81,32 +106,75 @@ async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Resp
         format!("127.0.0.1:{}", app.port),
         format!("localhost:{}", app.port),
     ];
-    if !ours.iter().any(|h| h == host) || headers.contains_key(header::ORIGIN) {
-        return failure(
+    // Our own page may load its files and call the API. No page needs MCP.
+    let origin_ok = headers.get(header::ORIGIN).is_none_or(|origin| {
+        !path.starts_with("/mcp") && origin.as_bytes() == format!("http://{host}").as_bytes()
+    });
+    if !ours.iter().any(|h| h == host) || !origin_ok {
+        return Err(failure(
             StatusCode::FORBIDDEN,
-            "browser and cross-origin requests are not allowed",
-        );
+            "requests from other sites are not allowed",
+        ));
     }
+
+    // The page itself holds nothing private, and loads before signing in.
+    if request.method() == Method::GET
+        && let Some(file) = web::file(path)
+    {
+        return Err(file);
+    }
+    if request.method() == Method::POST && path == "/api/v1/session" {
+        return Err(sign_in(app, headers));
+    }
+
     let Some(token) = bearer(headers).map(str::to_owned) else {
-        return unauthorized();
+        return Err(unauthorized());
     };
-    let caller = if bool::from(token.as_bytes().ct_eq(app.owner_token.as_bytes())) {
+    let caller = if bool::from(token.as_bytes().ct_eq(app.owner_token.as_bytes()))
+        || app.sessions.valid(&token)
+    {
         Caller::owner()
     } else {
         let store = app.store.clone();
         match tokio::task::spawn_blocking(move || store.authenticate(&token)).await {
             Ok(Ok(Some(caller))) => caller,
-            Ok(Ok(None)) => return unauthorized(),
+            Ok(Ok(None)) => return Err(unauthorized()),
             _ => {
-                return failure(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "could not check credentials",
-                );
+                let status = StatusCode::INTERNAL_SERVER_ERROR;
+                return Err(failure(status, "could not check credentials"));
             }
         }
     };
     request.extensions_mut().insert(caller);
-    next.run(request).await
+    Ok(request)
+}
+
+/// The single-use code arrives where a token normally would.
+fn sign_in(app: &App, headers: &HeaderMap) -> Response {
+    match bearer(headers).map(|code| app.sessions.redeem(code)) {
+        Some(Ok(Some(token))) => {
+            web::forget_launch(&app.home);
+            Json(json!({ "token": token })).into_response()
+        }
+        Some(Err(_)) => failure(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "could not start a session",
+        ),
+        _ => unauthorized(),
+    }
+}
+
+async fn issue_code(
+    State(app): State<App>,
+    axum::Extension(caller): axum::Extension<Caller>,
+) -> Response {
+    if let Err(e) = caller.require(Scope::Admin) {
+        return (StatusCode::FORBIDDEN, Json(e.to_json())).into_response();
+    }
+    match app.sessions.issue_code() {
+        Ok(code) => Json(json!({ "code": code })).into_response(),
+        Err(_) => failure(StatusCode::INTERNAL_SERVER_ERROR, "could not create a code"),
+    }
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {

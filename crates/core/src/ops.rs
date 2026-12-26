@@ -1,6 +1,9 @@
 //! Every operation Portable offers, defined once.
 
-use crate::{Caller, Error, Result, Scope, Store, memory::Draft};
+use crate::{
+    Caller, Error, Result, Scope, Store,
+    memory::{Draft, Filter},
+};
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -158,6 +161,33 @@ static OPERATIONS: &[Operation] = &[
         |store, caller, i| store.restore(caller, &i.id, &i.revision)?
     ),
     op!(
+        "memory.list",
+        List,
+        MemoryRead,
+        [read_only],
+        "Page through all memories, most recently changed first, with totals.",
+        |store, caller, i| {
+            let filter = match (i.filter, i.project) {
+                (_, Some(project)) => Filter::Project(project),
+                (ListFilter::All, None) => Filter::All,
+                (ListFilter::General, None) => Filter::General,
+                (ListFilter::Deleted, None) => Filter::Deleted,
+            };
+            store.list(&filter, i.limit.unwrap_or(100).clamp(1, 500), i.offset)?
+        }
+    ),
+    op!(
+        "memory.erase",
+        Read,
+        Admin,
+        [destructive],
+        "Permanently destroy a memory and its history.",
+        |store, caller, i| {
+            store.erase(&i.id)?;
+            json!({ "erased": i.id })
+        }
+    ),
+    op!(
         "client.create",
         CreateClient,
         Admin,
@@ -251,6 +281,29 @@ struct Delete {
     id: String,
     /// The `revision` you got when you last read this memory.
     base_revision: String,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum ListFilter {
+    #[default]
+    All,
+    /// Not tied to a project.
+    General,
+    Deleted,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct List {
+    #[serde(default)]
+    filter: ListFilter,
+    /// Only this project's memories. Overrides `filter`.
+    project: Option<String>,
+    /// Page size, 1 to 500. Defaults to 100.
+    limit: Option<u32>,
+    #[serde(default)]
+    offset: u32,
 }
 
 #[derive(Deserialize, JsonSchema)]

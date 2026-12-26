@@ -22,24 +22,14 @@ const FILE: &str = "runtime.json";
 
 impl Runtime {
     pub fn new(port: u16) -> Result<Self> {
-        let mut secret = [0u8; 32];
-        getrandom::fill(&mut secret).map_err(|e| anyhow::anyhow!("generating a token: {e}"))?;
-        let owner_token = secret.iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Self { port, owner_token })
+        Ok(Self {
+            port,
+            owner_token: secret()?,
+        })
     }
 
     pub fn publish(&self, home: &Path) -> Result<()> {
-        let staged = home.join("runtime.json.new");
-        let _ = std::fs::remove_file(&staged);
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options
-            .open(&staged)?
-            .write_all(&serde_json::to_vec(self)?)?;
-        std::fs::rename(&staged, home.join(FILE))?;
-        Ok(())
+        write_private(&home.join(FILE), &serde_json::to_vec(self)?)
     }
 
     pub fn load(home: &Path) -> Result<Self> {
@@ -51,6 +41,26 @@ impl Runtime {
     pub fn remove(home: &Path) {
         let _ = std::fs::remove_file(home.join(FILE));
     }
+}
+
+/// 256 random bits, as hex.
+pub fn secret() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("generating a secret: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Writes a file only this OS user can read, never leaving it half-written.
+pub fn write_private(path: &Path, contents: &[u8]) -> Result<()> {
+    let staged = path.with_added_extension("new");
+    let _ = std::fs::remove_file(&staged);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&staged)?.write_all(contents)?;
+    std::fs::rename(&staged, path)?;
+    Ok(())
 }
 
 /// Held for the server's lifetime. The OS releases it even after a crash.

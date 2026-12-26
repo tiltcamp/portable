@@ -13,6 +13,6 @@ mod store;
 
 pub use clients::{Caller, Client, NewClient, Scope};
 pub use error::{Error, Result};
-pub use memory::{IndexEntry, Memory, MemoryIndex, Revision, SearchHit};
+pub use memory::{IndexEntry, Listing, Memory, MemoryIndex, ProjectCount, Revision, SearchHit};
 pub use project::normalize as normalize_project;
 pub use store::{Key, Store};

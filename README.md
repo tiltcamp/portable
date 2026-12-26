@@ -8,14 +8,14 @@ Early development: expect breaking changes.
 
 ## Try it
 
-Building needs [mise](https://mise.jdx.dev), which installs the right Rust, plus a C compiler,
+Building needs [mise](https://mise.jdx.dev), which installs the right Rust and Node, plus a C compiler,
 `make` and Perl.
 
 ```sh
 mise install
 mise run build
 ./target/release/portable serve              # leave running
-./target/release/portable client add "Codex" # prints a token and setup commands
+./target/release/portable open               # view memories and connect apps
 ```
 
 For apps that ignore MCP server instructions, add this to their personal instructions:
@@ -27,8 +27,9 @@ For apps that ignore MCP server instructions, add this to their personal instruc
 
 - `crates/core` is the engine: the encrypted store and `ops.rs`, where every operation is
   defined once with its input, permission and description.
-- `crates/portable` is the binary. MCP (`/mcp`), the HTTP API (`/api/v1`, unstable) and the
-  CLI are thin adapters over those operations. To add a feature, add an operation.
+- `crates/portable` is the binary. The web UI, MCP (`/mcp`), the HTTP API (`/api/v1`, unstable) and the
+  CLI are thin layers over those operations. To add a feature, add an operation.
+- `ui` is the web UI (Svelte), embedded in the binary. It only talks to the HTTP API.
 
 Every change to a memory adds a revision, so edits and deletions can be undone. Changing a
 memory requires the revision you read, so two agents can't silently overwrite each other.
@@ -38,10 +39,15 @@ memory requires the revision you read, so two agents can't silently overwrite ea
 - The database, including its search index, is encrypted with SQLCipher. The key is in the OS
   keychain, or set `PORTABLE_PASSPHRASE` on machines without one.
 - The server listens on 127.0.0.1 only, needs a token for every request, and refuses
-  browsers. Each app has its own token, which you can revoke.
+  other websites. Each app has its own token, which you can revoke.
 - This does not protect against malware running as you. Tokens you put in an app's config
   are only as private as that file.
-- Deleting a memory hides it but keeps its history. There is no permanent erase yet.
+- `portable open` signs your browser in with a single-use link. Sessions end when the server
+  stops.
+- Memories are written by AI, so the web UI treats their text as untrusted: no HTML, no
+  images, no connections to other sites.
+- Deleting a memory hides it but keeps its history. Erasing it destroys every version, though
+  not copies in backups you made.
 
 `PORTABLE_HOME` changes where data is kept.
 
@@ -49,8 +55,11 @@ memory requires the revision you read, so two agents can't silently overwrite ea
 
 ```sh
 mise run serve          # run from source
+mise run ui:dev         # live-reloading UI, alongside `serve`
 mise run check          # lint and test; run before committing
 mise run test:keychain  # uses the real OS keychain
 ```
+
+To sign in to the live-reloading UI, run `portable open --print` and change the port to 5173.
 
 `mise tasks` lists the rest.

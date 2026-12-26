@@ -5,7 +5,7 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -55,6 +55,13 @@ CREATE INDEX memories_by_project ON memories(deleted, project, updated_at DESC);
 CREATE VIRTUAL TABLE memories_fts USING fts5(
     memory_id UNINDEXED, title, summary, body, tokenize = 'porter unicode61'
 );
+";
+
+/// Erasing removes a memory's text for good. The id stays so that, once devices
+/// sync, one that missed the erasure can't bring the memory back.
+const SCHEMA_V2: &str = "
+CREATE TABLE erased (memory_id TEXT PRIMARY KEY, erased_at TEXT NOT NULL) STRICT;
+INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1);
 ";
 
 /// What unlocks the database.
@@ -117,6 +124,9 @@ impl Store {
         if version < 1 {
             tx.execute_batch(SCHEMA)?;
             tx.execute("INSERT INTO meta VALUES ('device_id', ?1)", [new_id()])?;
+        }
+        if version < 2 {
+            tx.execute_batch(SCHEMA_V2)?;
         }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         let device_id =

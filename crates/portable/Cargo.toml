@@ -12,6 +12,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 dirs = "7.0.0"
 getrandom = "0.4.4"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+open = "5.4.5"
 portable-core = { path = "../core" }
 rmcp = { version = "3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde = { version = "1.0.230", features = ["derive"] }

@@ -320,3 +320,48 @@ fn index_lines_cannot_be_broken_up() {
         Err(Error::Invalid(_))
     ));
 }
+
+#[test]
+fn listing_filters_pages_and_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let a = agent("a");
+    for n in 0..5 {
+        run(
+            &store,
+            &a,
+            "memory.create",
+            note(&format!("g{n}"), "x", None),
+        )
+        .unwrap();
+    }
+    run(&store, &a, "memory.create", note("p", "x", Some("me/app"))).unwrap();
+    let gone = run(&store, &a, "memory.create", note("gone", "x", None)).unwrap();
+    run(
+        &store,
+        &a,
+        "memory.delete",
+        json!({ "id": gone["id"], "base_revision": gone["revision"] }),
+    )
+    .unwrap();
+
+    let list = |input| run(&store, &a, "memory.list", input).unwrap();
+    let count = |v: &Value| v["memories"].as_array().unwrap().len();
+    let page = list(json!({ "limit": 4 }));
+    assert_eq!(
+        (count(&page), &page["total"], &page["all"]),
+        (4, &json!(6), &json!(6))
+    );
+    assert_eq!((&page["general"], &page["deleted"]), (&json!(5), &json!(1)));
+    assert_eq!(page["projects"], json!([{ "name": "me/app", "count": 1 }]));
+    assert_eq!(count(&list(json!({ "limit": 4, "offset": 4 }))), 2);
+    assert_eq!(count(&list(json!({ "filter": "general" }))), 5);
+    assert_eq!(count(&list(json!({ "project": "me/app" }))), 1);
+    assert_eq!(
+        list(json!({ "filter": "deleted" }))["memories"][0]["title"],
+        "gone"
+    );
+    // Agents can hide a memory but only the owner can destroy one.
+    let erase = run(&store, &a, "memory.erase", json!({ "id": gone["id"] }));
+    assert!(matches!(erase, Err(Error::Forbidden(_))));
+}
