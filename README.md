@@ -72,4 +72,5 @@ To sign in to the live-reloading UI, run `portable open --print` and change the 
 
 ## License
 
-To be decided shortly. Until a license is added here, no reuse rights are granted.
+[Apache 2.0](LICENSE). Contributions are accepted under the same license. It covers the code,
+not the Portable name or logo.
