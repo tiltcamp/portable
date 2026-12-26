@@ -179,6 +179,7 @@ fn check(app: &AppHandle) {
 async fn find(app: &AppHandle) -> anyhow::Result<Option<Update>> {
     // The updater does this only when it asks GitHub, yet every download needs
     // it. An error means it was already done.
+    #[allow(deprecated, reason = "it is the one the updater itself uses")]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let builder = app.updater_builder().timeout(Duration::from_secs(30));
     let mut update = if let Some(file) = std::env::var_os(TEST) {
