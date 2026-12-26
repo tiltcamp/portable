@@ -10,6 +10,8 @@ export default defineConfig({
     rollupOptions: {
       output: { entryFileNames: "app.js", assetFileNames: "app.[ext]", codeSplitting: false },
     },
+    // Not embedded. `mise run notices` ships it beside the binary.
+    license: { fileName: "licenses.json" },
     modulePreload: false,
     assetsInlineLimit: 0,
   },

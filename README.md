@@ -70,6 +70,26 @@ To sign in to the live-reloading UI, run `portable open --print` and change the 
 
 `mise tasks` lists the rest.
 
+### Releasing
+
+1. Set `version` in `Cargo.toml`, run `mise run build` to update `Cargo.lock`, and commit.
+2. Push a matching tag, such as `v0.1.0`. GitHub builds, signs and tries out every download, then
+   drafts a release.
+3. Check the draft and publish it.
+
+To rehearse, run the Release workflow by hand; it stops before the draft. To check that a download
+was built here, run `gh attestation verify <file> --repo tiltcamp/portable`.
+
+Signing for macOS reads these secrets from the `release` environment:
+
+| Secret | Value |
+| --- | --- |
+| `APPLE_CERTIFICATE` | "Developer ID Application" certificate and key: a `.p12` file, base64-encoded |
+| `APPLE_CERTIFICATE_PASSWORD` | The password of that `.p12` file |
+| `APPLE_API_KEY` | App Store Connect team API key: the text of the `.p8` file |
+| `APPLE_API_KEY_ID` | Its key ID |
+| `APPLE_API_ISSUER` | Its issuer ID |
+
 ## License
 
 [Apache 2.0](LICENSE). Contributions are accepted under the same license. It covers the code,

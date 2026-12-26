@@ -15,7 +15,7 @@ depends = ["ui:install"]
 dir = "ui"
 run = "npm run build"
 sources = ["src/**/*", "public/*", "index.html", "vite.config.ts", "package-lock.json"]
-outputs = ["dist/index.html", "dist/app.js", "dist/app.css", "dist/icon.svg"]
+outputs = ["dist/index.html", "dist/app.js", "dist/app.css", "dist/icon.svg", "dist/licenses.json"]
 
 [tasks."ui:dev"]
 description = "Live-reloading UI on port 5173, using a server started with `mise run serve`"
@@ -27,6 +27,16 @@ run = "npm run dev"
 description = "Build the release binary"
 depends = ["ui"]
 run = "cargo build --release"
+
+[tasks.notices]
+description = "Write the licenses of everything in the binary to target/notices"
+depends = ["ui"]
+tools = { "github:EmbarkStudios/cargo-about" = "0.9.3" }
+run = [
+  "mkdir -p target",
+  "cargo-about generate --locked --fail --format json -m crates/portable/Cargo.toml -c about.toml -o target/licenses.json",
+  "node scripts/notices.mjs target/licenses.json target/notices",
+]
 
 [tasks.serve]
 description = "Run the server from source"
