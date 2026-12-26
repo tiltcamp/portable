@@ -5,6 +5,7 @@
 //! no matter how an operation is reached.
 
 mod clients;
+pub mod dream;
 mod error;
 mod memory;
 pub mod ops;

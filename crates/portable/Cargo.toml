@@ -12,15 +12,18 @@ anyhow = "1.0.105"
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dirs = "7.0.0"
+genai = { version = "0.7.7", default-features = false }
 getrandom = "0.4.4"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 open = "5.4.5"
 portable-core = { path = "../core" }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rmcp = { version = "3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
 subtle = "2.6.1"
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "signal", "process", "io-util", "time"] }
 tokio-util = "0.7.20"
 toml_edit = "0.25.22"
 ureq = { version = "3.6.0", default-features = false, features = ["json"] }

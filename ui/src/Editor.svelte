@@ -18,6 +18,7 @@
       title: "",
       summary: "",
       body: "",
+      keywords: "",
       project: untrack(() => (section.kind === "project" ? section.name : "")),
     },
   );
@@ -59,8 +60,8 @@
   }
 
   function takeTheirs() {
-    const { title, summary, body, project, revision } = conflict!;
-    Object.assign(fields, { title, summary, body, project: project ?? "" });
+    const { title, summary, body, keywords, project, revision } = conflict!;
+    Object.assign(fields, { title, summary, body, keywords: keywords ?? "", project: project ?? "" });
     base = revision;
     conflict = null;
   }
@@ -86,6 +87,11 @@
     Memory
     <textarea bind:value={fields.body} required rows="14"></textarea>
     <span class="muted small">Markdown works here.</span>
+  </label>
+  <label>
+    Search words
+    <input bind:value={fields.keywords} maxlength="300" />
+    <span class="muted small">Optional. Other words your apps might look for, such as “drink, morning” for a coffee order.</span>
   </label>
   <label>
     Project

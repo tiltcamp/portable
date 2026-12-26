@@ -1,9 +1,9 @@
 // The address bar holds where you are, so back, forward and reload just work.
-//   #/all  #/general  #/deleted  #/project/<name>  #/apps
+//   #/all  #/general  #/deleted  #/project/<name>  #/apps  #/dreaming
 // followed by /m/<id> for an open memory or /new for a blank one.
 
 export type Section =
-  | { kind: "all" | "general" | "deleted" | "apps" }
+  | { kind: "all" | "general" | "deleted" | "apps" | "dreaming" }
   | { kind: "project"; name: string };
 
 export interface Route {
@@ -16,7 +16,7 @@ function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
   const kind = parts.shift();
   let section: Section = { kind: "all" };
-  if (kind === "general" || kind === "deleted" || kind === "apps") section = { kind };
+  if (kind === "general" || kind === "deleted" || kind === "apps" || kind === "dreaming") section = { kind };
   if (kind === "project" && parts.length) {
     const raw = parts.shift()!;
     try {

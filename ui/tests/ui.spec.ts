@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "./server";
 
@@ -255,4 +255,60 @@ test("offers updates in the desktop app, but never over unsaved edits", async ({
   await expect(card).toBeHidden();
   await tell({ installing: true });
   await expect(card).toContainText("Updating to 9.9.9");
+});
+
+test("pin a memory", async ({ page, portable }) => {
+  portable.add("Rule", "Ask first");
+  portable.add("Newer", "x");
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: /Rule/ }).click();
+  await page.getByRole("button", { name: "Pin", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unpin" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Rule.*Pinned/ })).toBeVisible();
+  expect(portable.cli("memory", "open").memories[0].title).toBe("Rule");
+});
+
+test("dream, answer a question, and undo", async ({ page, portable }) => {
+  const { token } = portable.cli("client", "add", "App");
+  portable.add("Mine", "x");
+  await page.goto(portable.link());
+  for (const [title, body] of [["Coffee", "Flat white"], ["Coffee order", "Oat milk"], ["Home", "Elm Row"], ["Flat", "Oak Street"]])
+    await page.request.post(new URL("/api/v1/memory/create", page.url()).href, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { title, summary: "s", body },
+    });
+  // Stands in for Claude Code.
+  const plan = {
+    changes: [
+      { action: "merge", memories: [2, 3], body: "Flat white, oat milk", because: "Both were about <b>coffee</b>." },
+      { action: "rewrite", memories: [1], keywords: "letter", because: "Easier to find." },
+    ],
+    questions: [{ memories: [4, 5], question: "Where do you live?" }],
+  };
+  const folder = join(portable.home, "programs");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "claude"), `#!/bin/sh\necho '${JSON.stringify({ structured_output: plan })}'`, { mode: 0o700 });
+
+  await page.getByRole("link", { name: "Dreaming" }).click();
+  await page.getByLabel("AI to use").selectOption("OpenAI API");
+  await page.getByLabel("Model").fill("m");
+  await expect(page.getByLabel("Key")).toHaveAttribute("required");
+  await page.getByLabel("AI to use").selectOption("Claude Code");
+  await page.getByRole("button", { name: "Use Claude Code" }).click();
+  await page.getByLabel("Dream automatically").check();
+  await page.getByRole("button", { name: "Dream now" }).click();
+
+  await expect(page.getByText("Both were about <b>coffee</b>.")).toBeVisible();
+  await expect(page.getByText("Made a memory easier to find")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Dreaming 1" })).toBeVisible();
+  await page.getByLabel("Your answer").fill("Oak Street");
+  await page.getByRole("button", { name: "Answer" }).click();
+  await expect(page.getByText("will be used the next time")).toBeVisible();
+  await expect(page.getByText("You said: “Oak Street”")).toBeVisible();
+
+  await page.getByRole("button", { name: /Undo: Both/ }).click();
+  await expect(page.getByText("Undone")).toBeVisible();
+  expect(portable.cli("memory", "open").memories).toHaveLength(5);
+  await page.reload();
+  await expect(page.getByLabel("Dream automatically")).toBeChecked();
 });

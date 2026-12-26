@@ -1,9 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { api, message, session, signIn, type ListInput, type Listing } from "./lib/api.svelte";
+  import { api, message, session, signIn, type Dreaming, type ListInput, type Listing } from "./lib/api.svelte";
   import { projectName } from "./lib/format";
   import { href, router, type Section } from "./lib/router.svelte";
   import Apps from "./Apps.svelte";
+  import DreamingPage from "./Dreaming.svelte";
   import MemoryList from "./MemoryList.svelte";
   import MemoryView from "./MemoryView.svelte";
   import SignIn from "./SignIn.svelte";
@@ -12,6 +13,7 @@
   const PAGE = 100;
 
   let listing = $state.raw<Listing | null>(null);
+  let dreaming = $state.raw<Dreaming | null>(null);
   let limit = $state(PAGE);
   let error = $state("");
   let signingIn = $state(false);
@@ -19,6 +21,7 @@
   const route = $derived(router.route);
   const section = $derived(route.section);
   const key = $derived(href(section));
+  const wide = $derived(section.kind === "apps" || section.kind === "dreaming");
 
   // `portable open` lands here with a single-use code.
   async function redeem() {
@@ -36,11 +39,12 @@
   async function refresh() {
     const s = router.route.section;
     const input: ListInput =
-      s.kind === "project" ? { project: s.name } : { filter: s.kind === "apps" ? "all" : s.kind };
+      s.kind === "project" ? { project: s.name } : { filter: s.kind === "apps" || s.kind === "dreaming" ? "all" : s.kind };
     const request = ++latest;
     try {
-      const result = await api.list(input, limit);
+      const [result, state] = await Promise.all([api.list(input, limit), api.dreaming()]);
       if (request !== latest) return;
+      dreaming = state;
       listing = result;
       error = "";
     } catch (e) {
@@ -91,7 +95,7 @@
 {#if !session.token}
   <SignIn busy={signingIn} />
 {:else}
-  <div class={["shell", (route.open || section.kind === "apps") && "detail"]}>
+  <div class={["shell", (route.open || wide) && "detail"]}>
     <nav aria-label="Sections">
       <div class="brand"><img src="/icon.svg" alt="" width="22" height="22" /> Portable</div>
       {#each links as l (l.label)}{@render link(l.section, l.label, l.count)}{/each}
@@ -103,11 +107,14 @@
       {/if}
       <div class="spacer"></div>
       {@render link({ kind: "deleted" }, "Deleted", listing?.deleted)}
+      {@render link({ kind: "dreaming" }, "Dreaming", dreaming?.questions)}
       {@render link({ kind: "apps" }, "Connected apps")}
     </nav>
 
     {#if section.kind === "apps"}
       <main class="wide"><Apps /></main>
+    {:else if section.kind === "dreaming"}
+      <main class="wide"><DreamingPage status={dreaming} changed={refresh} /></main>
     {:else}
       <MemoryList {listing} {error} {section} open={route.open} more={() => (limit += PAGE)} />
       <main>

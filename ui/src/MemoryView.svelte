@@ -54,8 +54,8 @@
   function edit() {
     if (!memory) return;
     viewing = null;
-    const { title, summary, body, project, revision } = memory;
-    drafts.set(id, { base: revision, fields: { title, summary, body, project: project ?? "" } });
+    const { title, summary, body, keywords, project, revision } = memory;
+    drafts.set(id, { base: revision, fields: { title, summary, body, keywords: keywords ?? "", project: project ?? "" } });
   }
 
   async function toggleHistory() {
@@ -64,6 +64,17 @@
       revisions = await api.history(id);
     } catch (e) {
       error = message(e);
+    }
+  }
+
+  async function pin() {
+    try {
+      memory = await api.pin(id, memory!.revision, !memory!.pinned);
+      if (revisions) revisions = await api.history(id);
+      await changed();
+    } catch (e) {
+      error = message(e);
+      await load();
     }
   }
 
@@ -103,6 +114,7 @@
       <h1>{page.title}</h1>
       <p class="summary">{page.summary}</p>
       <div class="row small muted">
+        {#if page.pinned}<span class="tag">Pinned</span>{/if}
         {#if page.project}<span class="tag" title={page.project}>{projectName(page.project)}</span>{/if}
         {#if "written_by" in page}
           <span>{page.deleted ? "Deleted" : "Written"} by {page.written_by}, {exact(page.created_at)}</span>
@@ -119,6 +131,9 @@
           <button onclick={() => (viewing = null)}>Back to current</button>
         {:else}
           <button onclick={edit}>Edit</button>
+          <button aria-pressed={!!memory?.pinned} title="Your apps always see pinned memories first" onclick={pin}>
+            {memory?.pinned ? "Unpin" : "Pin"}
+          </button>
           <button aria-expanded={!!revisions} onclick={toggleHistory}>History</button>
           <button class="danger quiet" onclick={() => (asking = "delete")}>Delete</button>
         {/if}
@@ -144,6 +159,7 @@
 
     <!-- markdown() escapes everything in the memory itself -->
     <div class="prose">{@html markdown(page.body)}</div>
+    {#if page.keywords}<p class="keywords small muted">Search words: {page.keywords}</p>{/if}
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </article>
@@ -177,6 +193,7 @@
   header { padding-bottom: 20px; margin-bottom: 24px; border-bottom: 1px solid var(--line); }
   h1 { font: 600 28px/1.25 var(--prose); overflow-wrap: anywhere; }
   .summary { margin: 6px 0 12px; font-size: 15px; color: var(--muted); overflow-wrap: anywhere; }
+  .keywords { margin-top: 28px; overflow-wrap: anywhere; }
   .actions { margin-top: 16px; }
   ol { max-height: 220px; margin: 0 0 24px; padding: 6px; overflow-y: auto; list-style: none; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
   ol button { width: 100%; text-align: left; }

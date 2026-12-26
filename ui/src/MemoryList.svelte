@@ -109,6 +109,7 @@
               <time datetime={m.updated_at}>{drafts.has(m.id) ? "Unsaved" : ago(m.updated_at)}</time>
             </span>
             <span class="summary">{term ? m.snippet || m.summary : m.summary}</span>
+            {#if m.pinned}<span class="tag">Pinned</span>{/if}
             {#if m.project && section.kind !== "project"}
               <span class="tag">{projectName(m.project)}</span>
             {/if}

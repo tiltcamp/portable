@@ -1,6 +1,8 @@
 //! The one long-running process. It alone opens the database.
 
 use crate::{
+    ai,
+    dreaming::Dreaming,
     mcp, runtime,
     runtime::Runtime,
     setup, vault,
@@ -10,7 +12,7 @@ use anyhow::{Context, Result};
 use axum::{
     Json, Router,
     extract::{Path as UrlPath, Request, State},
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -27,6 +29,7 @@ struct App {
     sessions: Arc<Sessions>,
     home: Arc<Path>,
     port: u16,
+    dreaming: Dreaming,
 }
 
 #[tokio::main]
@@ -43,13 +46,17 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> Re
         store: store.clone(),
         owner_token: runtime.owner_token.as_str().into(),
         sessions: Arc::default(),
+        dreaming: Dreaming::new(store.clone(), home.into()),
         home: home.into(),
         port,
     };
+    let watching = tokio::spawn(app.dreaming.clone().watch());
     let router = Router::new()
         .route("/api/v1/status", get(status))
         .route("/api/v1/session/code", post(issue_code))
         .route("/api/v1/app/{action}", post(connect_app))
+        .route("/api/v1/ai/{action}", post(think))
+        .route("/api/v1/dreaming/{action}", post(think))
         .route("/api/v1/{resource}/{action}", post(operation))
         .nest_service("/mcp", mcp::service(store, port))
         // Added last so it wraps every route, including unknown ones.
@@ -65,6 +72,7 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> Re
     let result = axum::serve(listener, router)
         .with_graceful_shutdown(shutdown())
         .await;
+    watching.abort();
     Runtime::remove(home);
     web::forget_launch(home);
     Ok(result?)
@@ -244,6 +252,43 @@ async fn connect_app(
         Ok(result) => respond(result),
         Err(panic) => std::panic::resume_unwind(panic.into_panic()),
     }
+}
+
+/// Choosing an AI for Portable's own use, and dreaming with it.
+async fn think(
+    State(app): State<App>,
+    request: Uri,
+    axum::Extension(caller): axum::Extension<Caller>,
+    Json(input): Json<Value>,
+) -> Response {
+    fn parse<T: serde::de::DeserializeOwned>(input: Value) -> anyhow::Result<T> {
+        Ok(serde_json::from_value(input)?)
+    }
+    #[derive(serde::Deserialize)]
+    struct Automatic {
+        automatic: bool,
+    }
+    if let Err(e) = caller.require(Scope::Admin) {
+        return respond(Err(e));
+    }
+    let work = async {
+        match request.path().trim_start_matches("/api/v1/") {
+            "ai/list" => return ai::list(&app.store).await,
+            "ai/models" => return ai::models(&app.store, parse(input)?).await,
+            "ai/choose" => parse::<ai::Choice>(input)?.save(&app.store)?,
+            "dreaming/status" => {}
+            "dreaming/configure" => app
+                .dreaming
+                .set_automatic(parse::<Automatic>(input)?.automatic)?,
+            "dreaming/start" => app.dreaming.start()?,
+            _ => return Err(Error::NotFound("operation".into()).into()),
+        }
+        app.dreaming.status()
+    };
+    respond(work.await.map_err(|e| {
+        e.downcast()
+            .unwrap_or_else(|e| Error::Invalid(format!("{e:#}")))
+    }))
 }
 
 fn respond(result: Result<Value, Error>) -> Response {

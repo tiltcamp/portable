@@ -7,7 +7,7 @@
   const PRESETS = ["Claude Code", "Claude Desktop", "Codex", "Other"] as const;
   const url = `${location.origin.replace("localhost", "127.0.0.1")}/mcp`;
 
-  const INSTRUCTION = "At the start of each conversation, call Portable's memory_open. Save anything worth remembering.";
+  const INSTRUCTION = "At the start of each conversation, call Portable's memory_open. Save what I ask you to, and anything clearly worth keeping.";
 
   let clients = $state.raw<Client[] | null>(null);
   let apps = $state.raw<App[]>([]);

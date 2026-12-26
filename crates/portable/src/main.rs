@@ -1,5 +1,7 @@
+mod ai;
 mod cli;
 mod connect;
+mod dreaming;
 mod mcp;
 mod runtime;
 mod server;

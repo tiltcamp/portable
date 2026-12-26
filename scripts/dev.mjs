@@ -68,14 +68,34 @@ async function restart() {
 
 if (!cargo() || !(await restart())) process.exit(1);
 if (JSON.parse(portable("--json", "memory", "open").stdout).memories.length === 0) {
-  const add = (title, summary, body, ...more) =>
-    portable("memory", "create", "--title", title, "--summary", summary, "--body", body, ...more);
-  add("Coffee order", "Flat white, oat milk, no sugar", "Flat white with **oat milk**. No sugar.\n\nAfter 2pm, decaf.");
-  add("Writing style", "Short, plain sentences", "- Short, plain sentences\n- British spelling\n- No exclamation marks");
-  add("Deploys", "How the example project ships", "Run `make deploy` from `main`. Never on a Friday.", "--project", "github.com/example/shop");
+  portable("memory", "create", "--title", "Writing style", "--summary", "Short, plain sentences", "--body",
+    "- Short, plain sentences\n- British spelling\n- No exclamation marks");
+  // The rest as AI apps would leave it after a while: useful, but a bit of a mess.
+  const shop = "github.com/example/shop";
+  const samples = [
+    ["Coffee order", "Flat white, oat milk, no sugar", "Flat white with **oat milk**. No sugar.\n\nAfter 2pm, decaf."],
+    ["User's coffee", "The user drinks flat whites", "The user said they usually get a flat white, from Kaffeine on Great Titchfield Street."],
+    ["Preferences", "Some things about the user", "Prefers tabs over spaces. Vegetarian. Works 10 to 6, London time."],
+    ["Home airport", "Flies from Gatwick", "Prefers to fly from Gatwick. Said in March 2026."],
+    ["Travel", "Airport", "The user's nearest airport is Heathrow, book from there."],
+    ["Restarted the router", "Fixed the wifi on 3 June", "The wifi was down. Restarted the router and it works again now."],
+    ["What JSON is", "A data format", "JSON is a text format for data, with objects, arrays, strings and numbers."],
+    ["Birthday", "Sam's birthday", "Sam (partner) has a birthday on 14 September. Likes ceramics. Probably turning 40, not certain."],
+    ["Deploys", "How the example project ships", "Run `make deploy` from `main`. Never on a Friday.", shop],
+    ["Deployment process", "Deploying the shop", "Deploy with `make deploy`. Needs `AWS_PROFILE=shop-prod`. Takes about 6 minutes.", shop],
+    ["Comments", "How the user likes code comments", "The user said, in every project: comments explain why, never what.", shop],
+    ["Database", "Postgres details", "Postgres 17 on port 5433, because 5432 is taken by another project.", shop],
+  ];
+  const { token } = JSON.parse(portable("--json", "client", "add", "Sample app").stdout);
+  for (const [title, summary, body, project] of samples)
+    await fetch(`${env.PORTABLE_DEV_SERVER}/api/v1/memory/create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ title, summary, body, project }),
+    });
 }
 
-const vite = spawn("npm", ["run", "dev", "--", "--port", new URL(page).port, "--strictPort", "--open"], {
+const vite = spawn("npm", ["run", "dev", "--", "--port", new URL(page).port, "--strictPort", ...(process.env.PORTABLE_DEV_QUIET ? [] : ["--open"])], {
   cwd: join(root, "ui"),
   env,
   stdio: "inherit",

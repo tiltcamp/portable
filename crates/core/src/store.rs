@@ -1,11 +1,12 @@
 use crate::{Error, Result};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     path::Path,
     sync::{Mutex, MutexGuard},
 };
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -98,6 +99,53 @@ INSERT INTO memories_fts (rowid, title, summary, body)
     SELECT number, title, summary, body FROM memories WHERE deleted = 0;
 ";
 
+/// `keywords` are other words someone might search for, and `pinned` memories
+/// always appear in the index. Dreaming records each change it made and why, so
+/// that it can be looked over and undone.
+const SCHEMA_V4: &str = "
+ALTER TABLE revisions ADD COLUMN keywords TEXT NOT NULL DEFAULT '';
+ALTER TABLE revisions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN keywords TEXT NOT NULL DEFAULT '';
+ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+
+DROP TABLE memories_fts;
+CREATE VIRTUAL TABLE memories_fts USING fts5(
+    title, summary, body, keywords, tokenize = 'porter unicode61'
+);
+INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1);
+INSERT INTO memories_fts (rowid, title, summary, body, keywords)
+    SELECT number, title, summary, body, keywords FROM memories WHERE deleted = 0;
+
+CREATE TABLE dreams (
+    id      TEXT PRIMARY KEY,
+    thinker TEXT NOT NULL,
+    -- The newest revision it knew about. NULL if it failed.
+    as_of   TEXT,
+    error   TEXT,
+    at      TEXT NOT NULL
+) STRICT;
+CREATE TABLE dream_items (
+    number    INTEGER PRIMARY KEY,
+    dream_id  TEXT NOT NULL REFERENCES dreams(id),
+    kind      TEXT NOT NULL,
+    text      TEXT NOT NULL,
+    undone_at TEXT,
+    -- For questions: what the user said, or empty if they dismissed it.
+    answer    TEXT,
+    used      INTEGER NOT NULL DEFAULT 0
+) STRICT;
+-- The memories each item is about, and the revisions it took them between.
+CREATE TABLE dream_effects (
+    item          INTEGER NOT NULL REFERENCES dream_items(number) ON DELETE CASCADE,
+    memory_id     TEXT NOT NULL,
+    before        TEXT,
+    after         TEXT
+) STRICT;
+CREATE INDEX dream_effects_by_item ON dream_effects(item);
+CREATE INDEX dream_effects_by_memory ON dream_effects(memory_id);
+CREATE INDEX dream_effects_by_after ON dream_effects(after);
+";
+
 /// What unlocks the database.
 pub enum Key {
     /// Full-entropy key, normally held in the OS keychain.
@@ -165,6 +213,9 @@ impl Store {
         if version < 3 {
             tx.execute_batch(SCHEMA_V3)?;
         }
+        if version < 4 {
+            tx.execute_batch(SCHEMA_V4)?;
+        }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         let device_id =
             tx.query_row("SELECT value FROM meta WHERE key = 'device_id'", [], |r| {
@@ -174,6 +225,32 @@ impl Store {
         Ok(Self {
             conn: Mutex::new(conn),
             device_id,
+        })
+    }
+
+    /// Portable's own settings. They can hold keys, which is why they live in here.
+    pub fn setting<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        let text: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'setting:' || ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        // One written by a newer version may not make sense to us.
+        Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
+    }
+
+    pub fn set_setting(&self, name: &str, value: &impl Serialize) -> Result<()> {
+        let text = serde_json::to_string(value).map_err(|e| Error::Invalid(e.to_string()))?;
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO meta VALUES ('setting:' || ?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [name, &text],
+            )?;
+            Ok(())
         })
     }
 

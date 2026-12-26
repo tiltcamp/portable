@@ -78,6 +78,9 @@ enum Command {
     /// Read and change memories
     #[command(subcommand)]
     Memory(Memory),
+    /// Tidy your memories with an AI you choose (set it up with `portable open`)
+    #[command(subcommand)]
+    Dream(Dream),
     /// Set up the AI apps on this computer to use Portable
     #[command(subcommand)]
     App(App),
@@ -117,6 +120,12 @@ enum Memory {
         /// Markdown text; `-` reads standard input
         #[arg(long, allow_hyphen_values = true)]
         body: String,
+        /// Other words you might search for
+        #[arg(long, allow_hyphen_values = true)]
+        keywords: Option<String>,
+        /// Always show it to your apps
+        #[arg(long)]
+        pinned: bool,
         #[command(flatten)]
         project: Project,
     },
@@ -133,6 +142,15 @@ enum Memory {
         /// Markdown text; `-` reads standard input
         #[arg(long, allow_hyphen_values = true)]
         body: Option<String>,
+        /// Text to add at the end; `-` reads standard input
+        #[arg(long, allow_hyphen_values = true, conflicts_with = "body")]
+        append: Option<String>,
+        /// Other words you might search for
+        #[arg(long, allow_hyphen_values = true)]
+        keywords: Option<String>,
+        /// Whether to always show it to your apps
+        #[arg(long)]
+        pinned: Option<bool>,
         #[command(flatten)]
         project: Project,
     },
@@ -153,6 +171,16 @@ enum Memory {
         #[arg(long, required = true)]
         yes: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum Dream {
+    /// Start one now
+    Start,
+    /// Show what was changed, and why
+    List,
+    /// Undo one change
+    Undo { item: i64 },
 }
 
 #[derive(Subcommand)]
@@ -194,6 +222,7 @@ pub fn run() -> Result<()> {
             service,
         } => {
             if service {
+                crate::ai::unattended();
                 service::detach_console()?;
             }
             let result = server::serve(&home, port, passphrase_file.as_deref());
@@ -277,6 +306,9 @@ pub fn run() -> Result<()> {
         }
         Command::Connect => return connect::run(&home),
         Command::Memory(m) => m.into_request()?,
+        Command::Dream(Dream::Start) => ("dreaming/start", json!({})),
+        Command::Dream(Dream::List) => ("dream/list", json!({})),
+        Command::Dream(Dream::Undo { item }) => ("dream/undo", json!({ "item": item })),
         Command::App(a) => a.into_request(),
         Command::Client(c) => c.into_request(),
     };
@@ -324,10 +356,13 @@ impl Memory {
                 title,
                 summary,
                 body,
+                keywords,
+                pinned,
                 project,
             } => (
                 "memory/create",
                 json!({ "title": title, "summary": summary, "body": stdin_or(body)?,
+                        "keywords": keywords, "pinned": pinned,
                         "project": project.resolve()? }),
             ),
             Memory::Update {
@@ -336,11 +371,16 @@ impl Memory {
                 title,
                 summary,
                 body,
+                append,
+                keywords,
+                pinned,
                 project,
             } => (
                 "memory/update",
                 json!({ "id": id, "base_revision": base_revision, "title": title,
                         "summary": summary, "body": body.map(stdin_or).transpose()?,
+                        "append": append.map(stdin_or).transpose()?,
+                        "keywords": keywords, "pinned": pinned,
                         "project": project.resolve()? }),
             ),
             Memory::Delete { id, base_revision } => (
@@ -533,6 +573,36 @@ fn show(operation: &str, result: &Value, base: &str) {
         }
         "memory/delete" => println!("Deleted. Undo with `portable memory restore`."),
         "memory/erase" => println!("Erased."),
+        "dreaming/start" => println!("Started. See the result with `portable dream list`."),
+        "dream/undo" => println!("Undone."),
+        "dream/list" => {
+            for d in items(result, "dreams") {
+                println!("{}  {}", text(d, "at"), text(d, "thinker"));
+                if let Some(e) = d["error"].as_str() {
+                    println!("    didn't finish: {e}");
+                } else if items(d, "items").is_empty() {
+                    println!("    nothing needed changing");
+                }
+                for i in items(d, "items") {
+                    let titles: Vec<_> = items(i, "memories")
+                        .iter()
+                        .map(|m| text(m, "title"))
+                        .collect();
+                    let undone = if i["undone"] == true {
+                        "  (undone)"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "    {}  {}: {}{undone}\n        {}",
+                        i["number"],
+                        text(i, "kind"),
+                        titles.join(", "),
+                        text(i, "text")
+                    );
+                }
+            }
+        }
         "app/list" => {
             for a in items(result, "apps") {
                 let state = match (&a["client_id"], &a["found"]) {

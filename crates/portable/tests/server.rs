@@ -18,7 +18,9 @@ fn command(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_portable"));
     c.env("PORTABLE_HOME", home)
         .env("PORTABLE_PASSPHRASE", "test passphrase")
-        .env("PORTABLE_TEST_USER", home.join("user"));
+        .env("PORTABLE_TEST_USER", home.join("user"))
+        // The only place it looks for AI apps, so tests never run a real one.
+        .env("PORTABLE_TEST_AI", home.join("programs"));
     c
 }
 
@@ -267,7 +269,9 @@ fn agents_get_only_their_tools() {
             "memory_read",
             "memory_create",
             "memory_update",
-            "memory_delete"
+            "memory_delete",
+            "memory_tidy",
+            "memory_tidy_apply"
         ]
     );
     assert_eq!(
@@ -697,9 +701,213 @@ fn instructions_are_added_once_and_removed_cleanly() {
     #[cfg(unix)]
     assert!(file.is_symlink());
 
+    // Wording from an earlier version is brought up to date, or taken out.
+    let old = "At the start of each conversation, call Portable's `memory_open`. Save anything worth remembering.";
+    std::fs::write(&file, format!("Be brief.\n\n{old}\n")).unwrap();
+    s.cli(&["app", "disconnect", "claude-code"]).unwrap();
+    assert_eq!(read(), "Be brief.\n");
+    std::fs::write(&file, format!("Be brief.\n\n{old}\n")).unwrap();
+    s.cli(&["app", "connect", "claude-code"]).unwrap();
+    assert!(!read().contains(old) && read().contains("clearly worth keeping"));
+    s.cli(&["app", "disconnect", "claude-code"]).unwrap();
+    assert_eq!(read(), "Be brief.\n");
+
     // Someone's own wording is left alone.
     std::fs::write(&file, "Use memory_open first.\n").unwrap();
     s.cli(&["app", "connect", "claude-code"]).unwrap();
     s.cli(&["app", "disconnect", "claude-code"]).unwrap();
     assert_eq!(read(), "Use memory_open first.\n");
+}
+
+impl Server {
+    /// As the page does it, for what the command line doesn't cover.
+    fn owner(&self, operation: &str, input: Value) -> Result<Value, String> {
+        let runtime = std::fs::read_to_string(self.home.path().join("runtime.json")).unwrap();
+        let runtime: Value = serde_json::from_str(&runtime).unwrap();
+        let auth = format!("Bearer {}", runtime["owner_token"].as_str().unwrap());
+        let path = format!("/api/v1/{operation}");
+        let (status, body) = self.post(&path, &[("Authorization", &auth)], &input);
+        let body: Value = serde_json::from_str(&body).unwrap();
+        if status == 200 {
+            Ok(body)
+        } else {
+            Err(body["error"]["message"].as_str().unwrap().into())
+        }
+    }
+
+    /// Dreams, and returns the record of it.
+    fn dream(&self) -> Value {
+        self.owner("dreaming/start", json!({})).unwrap();
+        for _ in 0..200 {
+            if self.owner("dreaming/status", json!({})).unwrap()["running"] == false {
+                return self.owner("dream/list", json!({})).unwrap()["dreams"][0].clone();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("it never finished");
+    }
+
+    fn coffee(&self) {
+        let a = self.token("A", &[]);
+        for body in ["Flat white", "Oat milk"] {
+            let note = json!({ "title": "Coffee", "summary": "Order", "body": body });
+            self.tool(&a, "memory_create", note);
+        }
+    }
+}
+
+const MERGE: &str = r#"{"changes":[{"action":"merge","memories":[1,2],"title":null,"summary":null,"body":"Flat white, oat milk","keywords":"drink","applies_everywhere":null,"because":"Both were about coffee."}],"questions":[]}"#;
+
+/// Stands in for a service such as OpenAI. Answers every request the same way,
+/// and passes on what it was sent.
+fn service(answer: Value) -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut reader = BufReader::new(stream.unwrap());
+            let (mut head, mut length) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                head += &line;
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let _ = send.send(head + &String::from_utf8(body).unwrap());
+            let answer = answer.to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\
+                 Content-Length: {}\r\n\r\n{answer}",
+                answer.len()
+            );
+            reader.get_mut().write_all(response.as_bytes()).unwrap();
+        }
+    });
+    (address, receive)
+}
+
+#[test]
+fn dreams_with_a_service() {
+    let s = Server::start();
+    s.coffee();
+    assert!(
+        s.owner("dreaming/start", json!({})).is_err(),
+        "nothing chosen"
+    );
+    assert!(
+        s.owner("dreaming/configure", json!({ "automatic": true }))
+            .is_err()
+    );
+    let away = json!({ "provider": "custom", "model": "m", "address": "http://example.com/v1" });
+    assert!(s.owner("ai/choose", away).unwrap_err().contains("https"));
+
+    let reply = json!({ "model": "m", "choices": [{ "index": 0, "finish_reason": "stop",
+        "message": { "role": "assistant", "content": format!("Sure:\n```json\n{MERGE}\n```") } }] });
+    let (address, sent) = service(reply);
+    let choice = |key: Option<&str>| json!({ "provider": "custom", "model": "m", "address": address, "key": key });
+    s.owner("ai/choose", choice(Some("sk-secret"))).unwrap();
+    // Choosing again without the key keeps it, and nothing shows it.
+    s.owner("ai/choose", choice(None)).unwrap();
+    let list = s.owner("ai/list", json!({})).unwrap();
+    assert_eq!(list["chosen"]["has_key"], true);
+    assert!(!list.to_string().contains("sk-secret"));
+
+    let dream = s.dream();
+    assert_eq!(dream["error"], Value::Null);
+    assert_eq!(dream["items"][0]["text"], "Both were about coffee.");
+    let sent = sent.recv().unwrap();
+    assert!(
+        sent.contains("Bearer sk-secret") && sent.contains("Oat milk"),
+        "{sent}"
+    );
+    let open = s.cli(&["memory", "open"]).unwrap();
+    assert_eq!(open["memories"].as_array().unwrap().len(), 1);
+    let item = dream["items"][0]["number"].to_string();
+    s.cli(&["dream", "undo", &item]).unwrap();
+    let open = s.cli(&["memory", "open"]).unwrap();
+    assert_eq!(open["memories"].as_array().unwrap().len(), 2);
+
+    // The key isn't sent to a different address.
+    let (elsewhere, sent) = service(json!({ "data": [] }));
+    let _ = s.owner(
+        "ai/models",
+        json!({ "provider": "custom", "address": elsewhere }),
+    );
+    assert!(!sent.recv().unwrap().contains("sk-secret"));
+}
+
+#[test]
+fn only_the_user_controls_dreaming() {
+    let s = Server::start();
+    let auth = format!("Bearer {}", s.token("A", &[]));
+    for path in [
+        "ai/list",
+        "ai/choose",
+        "dreaming/start",
+        "dream/list",
+        "dream/undo",
+    ] {
+        let path = format!("/api/v1/{path}");
+        let (status, _) = s.post(&path, &[("Authorization", &auth)], &json!({ "item": 1 }));
+        assert_eq!(status, 403, "{path}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dreams_with_an_app_on_this_computer() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Server::start();
+    s.coffee();
+    let folder = s.home.path().join("programs");
+    std::fs::create_dir(&folder).unwrap();
+    let install = |name: &str, script: &str| {
+        let path = folder.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    let heard = s.home.path().join("heard");
+    let log = format!(
+        "printf '%s ' \"$@\" > {0}\n/bin/cat >> {0}\n",
+        heard.display()
+    );
+    let heard = || std::fs::read_to_string(&heard).unwrap();
+
+    // Each reports trouble its own way.
+    let failed = r#"{"is_error":true,"result":"Please run /login"}"#;
+    install("claude", &format!("{log}echo '{failed}'; exit 1"));
+    s.owner("ai/choose", json!({ "provider": "claude-code" }))
+        .unwrap();
+    assert_eq!(s.dream()["error"], "Claude Code: Please run /login");
+    install("codex", &format!("{log}echo 'out of credit' >&2; exit 1"));
+    s.owner("ai/choose", json!({ "provider": "codex" }))
+        .unwrap();
+    assert_eq!(s.dream()["error"], "Codex: out of credit");
+    let said = heard();
+    let (arguments, input) = said.split_once("You are tidying").unwrap();
+    assert!(input.contains("Oat milk") && !arguments.contains("Oat milk"));
+
+    install(
+        "claude",
+        &format!("{log}echo '{{\"structured_output\":{MERGE}}}'"),
+    );
+    s.owner("ai/choose", json!({ "provider": "claude-code" }))
+        .unwrap();
+    let dream = s.dream();
+    assert_eq!(
+        (&dream["error"], &dream["thinker"]),
+        (&Value::Null, &json!("Claude Code"))
+    );
+    assert_eq!(dream["items"].as_array().unwrap().len(), 1);
+    assert!(heard().contains("--no-session-persistence"));
+    let history = s.owner("dream/list", json!({})).unwrap();
+    assert_eq!(history["dreams"].as_array().unwrap().len(), 3);
 }

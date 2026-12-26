@@ -5,11 +5,15 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::Serialize;
+use std::collections::HashSet;
 
 const MAX_TITLE: usize = 120;
 const MAX_SUMMARY: usize = 300;
 const MAX_BODY: usize = 64 * 1024;
+const MAX_KEYWORDS: usize = 300;
 const INDEX_ENTRIES: usize = 100;
+/// Roughly 4,000 tokens, since agents load the index into every conversation.
+const INDEX_CHARS: usize = 16_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Memory {
@@ -21,6 +25,12 @@ pub struct Memory {
     pub title: String,
     pub summary: String,
     pub body: String,
+    /// Other words someone might search for.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub keywords: String,
+    /// Always in the index, however many memories there are.
+    #[serde(skip_serializing_if = "is_false")]
+    pub pinned: bool,
     pub updated_by: String,
     pub created_at: String,
     pub updated_at: String,
@@ -32,7 +42,13 @@ pub struct IndexEntry {
     pub project: Option<String>,
     pub title: String,
     pub summary: String,
+    #[serde(skip_serializing_if = "is_false")]
+    pub pinned: bool,
     pub updated_at: String,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
 }
 
 #[derive(Debug, Serialize)]
@@ -84,22 +100,40 @@ pub struct Revision {
     pub title: String,
     pub summary: String,
     pub body: String,
+    pub keywords: String,
+    pub pinned: bool,
     pub deleted: bool,
     pub written_by: String,
     pub created_at: String,
 }
 
+#[derive(PartialEq)]
 pub(crate) struct Draft {
     pub project: Option<String>,
     pub title: String,
     pub summary: String,
     pub body: String,
+    pub keywords: String,
+    pub pinned: bool,
+}
+
+impl From<Memory> for Draft {
+    fn from(m: Memory) -> Self {
+        Draft {
+            project: m.project,
+            title: m.title,
+            summary: m.summary,
+            body: m.body,
+            keywords: m.keywords,
+            pinned: m.pinned,
+        }
+    }
 }
 
 impl Draft {
     /// Titles and summaries go into one-line index entries, so they are
     /// flattened to a single line.
-    fn clean(self) -> Result<Self> {
+    pub(crate) fn clean(self) -> Result<Self> {
         let line = |s: &str| {
             s.split(|c: char| c.is_whitespace() || c.is_control())
                 .filter(|w| !w.is_empty())
@@ -111,6 +145,8 @@ impl Draft {
             title: line(&self.title),
             summary: line(&self.summary),
             body: self.body.trim().to_string(),
+            keywords: line(&self.keywords),
+            pinned: self.pinned,
         };
         for (name, value, max) in [
             ("title", &draft.title, MAX_TITLE),
@@ -122,6 +158,11 @@ impl Draft {
                 )));
             }
         }
+        if draft.keywords.chars().count() > MAX_KEYWORDS {
+            return Err(Error::Invalid(format!(
+                "keywords must be at most {MAX_KEYWORDS} characters"
+            )));
+        }
         if draft.body.is_empty() || draft.body.len() > MAX_BODY {
             return Err(Error::Invalid(format!(
                 "body must be 1 to {MAX_BODY} bytes"
@@ -131,10 +172,11 @@ impl Draft {
     }
 }
 
-const MEMORY: &str = "SELECT id, revision, project, title, summary, body, updated_by,
-    created_at, updated_at FROM memories";
+pub(crate) const MEMORY: &str = "SELECT id, revision, project, title, summary, body, keywords,
+    pinned, updated_by, created_at, updated_at FROM memories";
+const ENTRY: &str = "id, project, title, summary, pinned, updated_at";
 
-fn memory(r: &Row) -> rusqlite::Result<Memory> {
+pub(crate) fn memory(r: &Row) -> rusqlite::Result<Memory> {
     Ok(Memory {
         id: r.get(0)?,
         revision: r.get(1)?,
@@ -142,9 +184,11 @@ fn memory(r: &Row) -> rusqlite::Result<Memory> {
         title: r.get(3)?,
         summary: r.get(4)?,
         body: r.get(5)?,
-        updated_by: r.get(6)?,
-        created_at: r.get(7)?,
-        updated_at: r.get(8)?,
+        keywords: r.get(6)?,
+        pinned: r.get(7)?,
+        updated_by: r.get(8)?,
+        created_at: r.get(9)?,
+        updated_at: r.get(10)?,
     })
 }
 
@@ -154,11 +198,12 @@ fn index_entry(r: &Row) -> rusqlite::Result<IndexEntry> {
         project: r.get(1)?,
         title: r.get(2)?,
         summary: r.get(3)?,
-        updated_at: r.get(4)?,
+        pinned: r.get(4)?,
+        updated_at: r.get(5)?,
     })
 }
 
-fn live(conn: &Connection, id: &str) -> Result<Memory> {
+pub(crate) fn live(conn: &Connection, id: &str) -> Result<Memory> {
     conn.query_row(
         &format!("{MEMORY} WHERE id = ?1 AND deleted = 0"),
         [id],
@@ -166,6 +211,27 @@ fn live(conn: &Connection, id: &str) -> Result<Memory> {
     )
     .optional()?
     .ok_or_else(|| Error::NotFound(format!("memory {id}")))
+}
+
+/// What one version of a memory said.
+pub(crate) fn version(conn: &Connection, id: &str, revision: &str) -> Result<Draft> {
+    conn.query_row(
+        "SELECT project, title, summary, body, keywords, pinned FROM revisions
+         WHERE memory_id = ?1 AND id = ?2",
+        [id, revision],
+        |r| {
+            Ok(Draft {
+                project: r.get(0)?,
+                title: r.get(1)?,
+                summary: r.get(2)?,
+                body: r.get(3)?,
+                keywords: r.get(4)?,
+                pinned: r.get(5)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| Error::NotFound(format!("revision {revision} of memory {id}")))
 }
 
 /// Loads a memory for changing, rejecting the change if it was based on an
@@ -180,7 +246,7 @@ fn checked(conn: &Connection, id: &str, base_revision: &str) -> Result<Memory> {
 
 impl Store {
     /// Appends a revision and brings the current state and search index in line.
-    fn commit(
+    pub(crate) fn commit(
         &self,
         tx: &Transaction,
         caller: &Caller,
@@ -195,12 +261,14 @@ impl Store {
             title,
             summary,
             body,
+            keywords,
+            pinned,
         } = draft;
         tx.execute(
             &format!(
                 "INSERT INTO revisions (id, memory_id, parent_id, project, title, summary, body,
-                    deleted, client_id, client_name, device_id, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, {NOW})"
+                    keywords, pinned, deleted, client_id, client_name, device_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, {NOW})"
             ),
             params![
                 revision,
@@ -210,6 +278,8 @@ impl Store {
                 title,
                 summary,
                 body,
+                keywords,
+                pinned,
                 deleted,
                 caller.id,
                 caller.name,
@@ -217,13 +287,14 @@ impl Store {
             ],
         )?;
         tx.execute(
-            "INSERT INTO memories (id, revision, project, title, summary, body, deleted,
-                updated_by, created_at, updated_at)
-             SELECT memory_id, id, project, title, summary, body, deleted, client_name,
+            "INSERT INTO memories (id, revision, project, title, summary, body, keywords,
+                pinned, deleted, updated_by, created_at, updated_at)
+             SELECT memory_id, id, project, title, summary, body, keywords, pinned, deleted, client_name,
                 created_at, created_at FROM revisions WHERE id = ?1
              ON CONFLICT(id) DO UPDATE SET revision = excluded.revision,
                 project = excluded.project, title = excluded.title, summary = excluded.summary,
-                body = excluded.body, deleted = excluded.deleted,
+                body = excluded.body, keywords = excluded.keywords, pinned = excluded.pinned,
+                deleted = excluded.deleted,
                 updated_by = excluded.updated_by, updated_at = excluded.updated_at",
             [&revision],
         )?;
@@ -233,8 +304,8 @@ impl Store {
         )?;
         if !deleted {
             tx.execute(
-                "INSERT INTO memories_fts (rowid, title, summary, body)
-                 SELECT number, title, summary, body FROM memories WHERE id = ?1",
+                "INSERT INTO memories_fts (rowid, title, summary, body, keywords)
+                 SELECT number, title, summary, body, keywords FROM memories WHERE id = ?1",
                 [id],
             )?;
         }
@@ -244,6 +315,10 @@ impl Store {
     pub(crate) fn create_memory(&self, caller: &Caller, draft: Draft) -> Result<Memory> {
         let draft = draft.clean()?;
         self.write(|tx| self.commit(tx, caller, &new_id(), None, &draft, false))
+    }
+
+    pub(crate) fn similar_to(&self, id: &str) -> Result<Vec<IndexEntry>> {
+        similar(&self.conn(), id)
     }
 
     pub(crate) fn read_memory(&self, id: &str) -> Result<Memory> {
@@ -256,11 +331,11 @@ impl Store {
         caller: &Caller,
         id: &str,
         base_revision: &str,
-        edit: impl FnOnce(Memory) -> Draft,
+        edit: impl FnOnce(Memory) -> Result<Draft>,
     ) -> Result<Memory> {
         self.write(|tx| {
             let current = checked(tx, id, base_revision)?;
-            let draft = edit(current).clean()?;
+            let draft = edit(current)?.clean()?;
             self.commit(tx, caller, id, Some(base_revision), &draft, false)
         })
     }
@@ -268,19 +343,7 @@ impl Store {
     /// Hides a memory. Its history stays, so this can be undone.
     pub(crate) fn delete_memory(&self, caller: &Caller, id: &str, base: &str) -> Result<()> {
         self.write(|tx| {
-            let Memory {
-                project,
-                title,
-                summary,
-                body,
-                ..
-            } = checked(tx, id, base)?;
-            let draft = Draft {
-                project,
-                title,
-                summary,
-                body,
-            };
+            let draft = checked(tx, id, base)?.into();
             self.commit(tx, caller, id, Some(base), &draft, true)
                 .map(drop)
         })
@@ -290,7 +353,8 @@ impl Store {
         let conn = self.conn();
         // rowid is insertion order; ids made in the same millisecond may not be.
         let mut stmt = conn.prepare(
-            "SELECT id, parent_id, project, title, summary, body, deleted, client_name, created_at
+            "SELECT id, parent_id, project, title, summary, body, keywords, pinned, deleted, client_name,
+                    created_at
              FROM revisions WHERE memory_id = ?1 ORDER BY rowid DESC",
         )?;
         let rows = stmt.query_map([id], |r| {
@@ -301,9 +365,11 @@ impl Store {
                 title: r.get(3)?,
                 summary: r.get(4)?,
                 body: r.get(5)?,
-                deleted: r.get(6)?,
-                written_by: r.get(7)?,
-                created_at: r.get(8)?,
+                keywords: r.get(6)?,
+                pinned: r.get(7)?,
+                deleted: r.get(8)?,
+                written_by: r.get(9)?,
+                created_at: r.get(10)?,
             })
         })?;
         let revisions: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
@@ -317,22 +383,7 @@ impl Store {
     /// is lost, so no base revision is needed. Also brings back deleted ones.
     pub(crate) fn restore(&self, caller: &Caller, id: &str, revision: &str) -> Result<Memory> {
         self.write(|tx| {
-            let draft = tx
-                .query_row(
-                    "SELECT project, title, summary, body FROM revisions
-                     WHERE memory_id = ?1 AND id = ?2",
-                    [id, revision],
-                    |r| {
-                        Ok(Draft {
-                            project: r.get(0)?,
-                            title: r.get(1)?,
-                            summary: r.get(2)?,
-                            body: r.get(3)?,
-                        })
-                    },
-                )
-                .optional()?
-                .ok_or_else(|| Error::NotFound(format!("revision {revision} of memory {id}")))?;
+            let draft = version(tx, id, revision)?;
             let head: String =
                 tx.query_row("SELECT revision FROM memories WHERE id = ?1", [id], |r| {
                     r.get(0)
@@ -341,19 +392,39 @@ impl Store {
         })
     }
 
-    /// With a project: its memories first, then the ones that apply everywhere.
-    /// Without: general memories first, then every project's.
+    /// Pinned memories first. Then, with a project, its memories and the ones
+    /// that apply everywhere take turns, so neither crowds out the other.
+    /// Without one, those that apply everywhere come before any project's.
     pub(crate) fn memory_index(&self, project: Option<&str>) -> Result<MemoryIndex> {
         let project = project.and_then(normalize);
         let conn = self.conn();
         let visible = "deleted = 0 AND (?1 IS NULL OR project IS NULL OR project = ?1)";
-        let memories: Vec<_> = conn
+        let candidates = conn
             .prepare(&format!(
-                "SELECT id, project, title, summary, updated_at FROM memories WHERE {visible}
-                 ORDER BY (project IS NULL) = (?1 IS NULL) DESC, updated_at DESC LIMIT ?2"
+                "WITH ranked AS (
+                    SELECT {ENTRY}, (project IS NULL) = (?1 IS NULL) AS first,
+                        row_number() OVER (
+                            PARTITION BY pinned, project IS NULL ORDER BY updated_at DESC
+                        ) AS turn
+                    FROM memories WHERE {visible})
+                 SELECT {ENTRY} FROM ranked
+                 ORDER BY pinned DESC, iif(?1 IS NULL, NOT first, 0), turn, NOT first LIMIT ?2"
             ))?
             .query_map(params![project, INDEX_ENTRIES as i64], index_entry)?
-            .collect::<rusqlite::Result<_>>()?;
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // The extra is what an id, a date and punctuation take up.
+        let mut left = INDEX_CHARS;
+        let memories: Vec<_> = candidates
+            .into_iter()
+            .take_while(|m| {
+                let project = m.project.as_deref().unwrap_or_default();
+                let size =
+                    130 + m.title.chars().count() + m.summary.chars().count() + project.len();
+                let fits = left.checked_sub(size);
+                left = fits.unwrap_or(0);
+                fits.is_some()
+            })
+            .collect();
         let total: i64 = conn.query_row(
             &format!("SELECT count(*) FROM memories WHERE {visible}"),
             [&project],
@@ -384,7 +455,7 @@ impl Store {
         let conn = self.conn();
         let memories = conn
             .prepare(&format!(
-                "SELECT id, project, title, summary, updated_at FROM memories WHERE {condition}
+                "SELECT {ENTRY} FROM memories WHERE {condition}
                  ORDER BY updated_at DESC, id DESC LIMIT ?2 OFFSET ?3"
             ))?
             .query_map(params![project, limit, offset], index_entry)?
@@ -431,6 +502,12 @@ impl Store {
                 return Err(Error::NotFound(format!("memory {id}")));
             }
             tx.execute("DELETE FROM revisions WHERE memory_id = ?1", [id])?;
+            // Dreaming's reasons can quote the memories they are about.
+            tx.execute(
+                "DELETE FROM dream_items WHERE number IN
+                    (SELECT item FROM dream_effects WHERE memory_id = ?1)",
+                [id],
+            )?;
             tx.execute(&format!("INSERT INTO erased VALUES (?1, {NOW})"), [id])?;
             // Drops words left in the search index by earlier edits.
             tx.execute(
@@ -458,18 +535,18 @@ impl Store {
         };
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT m.id, m.project, m.title, m.summary, m.updated_at,
+            "SELECT m.id, m.project, m.title, m.summary, m.pinned, m.updated_at,
                     snippet(memories_fts, 2, '', '', ' … ', 32)
              FROM memories_fts JOIN memories m ON m.number = memories_fts.rowid
              WHERE memories_fts MATCH ?1 AND (?2 IS NULL OR m.project IS NULL OR m.project = ?2)
-             ORDER BY bm25(memories_fts, 5, 3, 1) LIMIT ?3",
+             ORDER BY bm25(memories_fts, 5, 3, 1, 3) LIMIT ?3",
         )?;
         let rows = stmt.query_map(
             params![query, project.and_then(normalize), limit as i64],
             |r| {
                 Ok(SearchHit {
                     entry: index_entry(r)?,
-                    snippet: r.get(5)?,
+                    snippet: r.get(6)?,
                 })
             },
         )?;
@@ -477,16 +554,81 @@ impl Store {
     }
 }
 
+/// Words too common in questions to say what someone is looking for. Most
+/// memories are about the user, so that says nothing either.
+const COMMON: &str = " a about am an and any are as at be been but by can could did do does for from \
+    had has have he her his how i if in into is it its me my of on or our she should so some than \
+    that the their them then there these they this to us user users was we were what when where \
+    which who whom whose why will with would you your ";
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn telling(words: Vec<String>) -> Vec<String> {
+    let is_telling = |w: &String| !COMMON.contains(&format!(" {w} "));
+    if words.iter().any(is_telling) {
+        words.into_iter().filter(is_telling).collect()
+    } else {
+        words
+    }
+}
+
 /// Quotes each word so user text can't be read as FTS5 syntax. Any word may
 /// match; ranking puts the memories matching more of them first.
 fn fts_query(raw: &str) -> Option<String> {
-    let words: Vec<_> = raw
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
+    let words: Vec<_> = telling(words(raw))
+        .into_iter()
         .take(32)
-        .map(|w| format!("\"{w}\"*"))
+        // One letter would match everything that starts with it.
+        .map(|w| {
+            if w.chars().count() > 1 {
+                format!("\"{w}\"*")
+            } else {
+                format!("\"{w}\"")
+            }
+        })
         .collect();
     (!words.is_empty()).then(|| words.join(" OR "))
+}
+
+/// The words a memory is about, cut short so that "deploys" matches "deploying".
+fn gist(title: &str, summary: &str) -> HashSet<String> {
+    telling(words(&format!("{title} {summary}")))
+        .into_iter()
+        .map(|w| w.chars().take(5).collect())
+        .collect()
+}
+
+/// Other memories that look like they cover the same subject.
+pub(crate) fn similar(conn: &Connection, id: &str) -> Result<Vec<IndexEntry>> {
+    let m = live(conn, id)?;
+    let Some(query) = fts_query(&format!("{} {}", m.title, m.summary)) else {
+        return Ok(Vec::new());
+    };
+    let near: Vec<_> = conn
+        .prepare(
+            "SELECT m.id, m.project, m.title, m.summary, m.pinned, m.updated_at
+             FROM memories_fts JOIN memories m ON m.number = memories_fts.rowid
+             WHERE memories_fts MATCH ?1 AND m.id <> ?2
+                AND (?3 IS NULL OR m.project IS NULL OR m.project = ?3)
+             ORDER BY bm25(memories_fts, 5, 3, 1, 3) LIMIT 10",
+        )?
+        .query_map(params![query, id, m.project], index_entry)?
+        .collect::<rusqlite::Result<_>>()?;
+    let about = gist(&m.title, &m.summary);
+    Ok(near
+        .into_iter()
+        .filter(|other| {
+            let theirs = gist(&other.title, &other.summary);
+            let shared = about.intersection(&theirs).count();
+            shared >= 2 && shared * 2 >= about.len().min(theirs.len())
+        })
+        .take(3)
+        .collect())
 }
 
 #[cfg(test)]
@@ -535,17 +677,32 @@ mod tests {
             title: "t".into(),
             summary: "s".into(),
             body: body.into(),
+            keywords: String::new(),
+            pinned: false,
         };
         let kept = store.create_memory(&me, draft("keepsake")).unwrap();
         let m = store.create_memory(&me, draft("zanzibar")).unwrap();
         store
-            .update_memory(&me, &m.id, &m.revision, |_| draft("quixotic"))
+            .update_memory(&me, &m.id, &m.revision, |_| Ok(draft("quixotic")))
             .unwrap();
+        let material = store.gather(1_000).unwrap().memories;
+        let number = material
+            .iter()
+            .find(|i| i.body == "quixotic")
+            .unwrap()
+            .memory;
+        let plan = serde_json::from_value(serde_json::json!({ "changes": [], "questions": [
+            { "memories": [number], "question": "Is wombat right?" }] }));
+        store
+            .apply(&me, "Test", &crate::store::new_id(), plan.unwrap())
+            .unwrap();
+        assert!(anywhere(&store, "wombat"));
         // The index stores whole words, so this also proves the check can see them.
         assert!(anywhere(&store, "zanzibar") && anywhere(&store, "quixot"));
 
         store.erase(&m.id).unwrap();
         assert!(!anywhere(&store, "zanzibar") && !anywhere(&store, "quixot"));
+        assert!(!anywhere(&store, "wombat"));
         assert!(matches!(store.history(&m.id), Err(Error::NotFound(_))));
         assert!(matches!(store.erase(&m.id), Err(Error::NotFound(_))));
         assert_eq!(store.read_memory(&kept.id).unwrap().body, "keepsake");

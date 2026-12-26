@@ -21,8 +21,9 @@ use std::sync::Arc;
 const INSTRUCTIONS: &str = "\
 Portable is the user's memory, shared across all of their AI apps. At the start of a \
 conversation, call memory_open to see what is known (pass the project you are working in, if \
-any), then memory_read whatever is relevant. When the user asks you to remember something, or \
-something is clearly worth keeping, save it with memory_create or memory_update.";
+any), then memory_read whatever is relevant. Save what the user asks you to remember, and what \
+they would otherwise have to tell you again, with memory_create or memory_update. If you learn \
+that a memory is wrong, correct it.";
 
 /// Claude Code cuts instructions at 4,096 characters.
 const MAX_INSTRUCTIONS: usize = 4_000;
@@ -96,6 +97,8 @@ impl Mcp {
             .as_array()
             .into_iter()
             .flatten()
+            // Which project they are in isn't known yet, so leave out the rest.
+            .filter(|m| m["project"].is_null() || m["pinned"] == true)
             .enumerate()
         {
             let field = |name: &str| m[name].as_str().unwrap_or_default();

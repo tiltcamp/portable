@@ -5,11 +5,13 @@ export interface Entry {
   project: string | null;
   title: string;
   summary: string;
+  pinned?: boolean;
   updated_at: string;
 }
 export interface Memory extends Entry {
   revision: string;
   body: string;
+  keywords?: string;
   updated_by: string;
   created_at: string;
 }
@@ -22,6 +24,8 @@ export interface Revision {
   title: string;
   summary: string;
   body: string;
+  keywords: string;
+  pinned: boolean;
   deleted: boolean;
   written_by: string;
   created_at: string;
@@ -55,6 +59,48 @@ export interface Connected {
   next: string;
   /** Whether its instructions now mention Portable. */
   instructed: boolean;
+}
+
+/** An AI that Portable itself could use. */
+export interface Provider {
+  id: string;
+  name: string;
+  kind: "app" | "local" | "service";
+  found: boolean;
+  address?: string;
+}
+export interface Choice {
+  provider: string;
+  model?: string | null;
+  address?: string | null;
+  key?: string;
+}
+export interface Providers {
+  providers: Provider[];
+  chosen: (Choice & { name: string; has_key: boolean }) | null;
+}
+export interface Dreaming {
+  automatic: boolean;
+  running: boolean;
+  changed: number;
+  answered: number;
+  questions: number;
+}
+export interface DreamItem {
+  number: number;
+  kind: "merge" | "rewrite" | "remove" | "keywords" | "question";
+  text: string;
+  undone: boolean;
+  open: boolean;
+  answer: string | null;
+  memories: { id: string; title: string; deleted: boolean }[];
+}
+export interface Dream {
+  id: string;
+  at: string;
+  thinker: string;
+  error: string | null;
+  items: DreamItem[];
 }
 
 export class ApiError extends Error {
@@ -115,6 +161,7 @@ export interface Fields {
   title: string;
   summary: string;
   body: string;
+  keywords: string;
   /** Empty means it applies everywhere. */
   project: string;
 }
@@ -129,6 +176,8 @@ export const api = {
   create: (fields: Fields) => call<Memory>("memory/create", fields),
   update: (id: string, base_revision: string, fields: Fields) =>
     call<Memory>("memory/update", { id, base_revision, ...fields }),
+  pin: (id: string, base_revision: string, pinned: boolean) =>
+    call<Memory>("memory/update", { id, base_revision, pinned }),
   remove: (id: string, base_revision: string) => call("memory/delete", { id, base_revision }),
   history: (id: string) =>
     call<{ revisions: Revision[] }>("memory/history", { id }).then((r) => r.revisions),
@@ -143,6 +192,15 @@ export const api = {
   apps: () => call<{ apps: App[] }>("app/list").then((r) => r.apps),
   connect: (app: string) => call<Connected>("app/connect", { app }),
   disconnect: (app: string) => call("app/disconnect", { app }),
+  providers: () => call<Providers>("ai/list"),
+  models: (choice: Choice) => call<{ models: string[] }>("ai/models", choice).then((r) => r.models),
+  choose: (choice: Choice) => call<Dreaming>("ai/choose", choice),
+  dreaming: () => call<Dreaming>("dreaming/status"),
+  automatic: (automatic: boolean) => call<Dreaming>("dreaming/configure", { automatic }),
+  dream: () => call<Dreaming>("dreaming/start"),
+  dreams: () => call<{ dreams: Dream[] }>("dream/list").then((r) => r.dreams),
+  undoDream: (item: number) => call("dream/undo", { item }),
+  answerDream: (item: number, answer: string) => call("dream/answer", { item, answer }),
   revokeClient: (id: string) => call("client/revoke", { id }),
 };
 

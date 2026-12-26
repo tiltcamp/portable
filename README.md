@@ -35,12 +35,23 @@ Apps connect over HTTP. For those that can only launch a program, such as Claude
 
 For apps that ignore MCP server instructions, add this to their personal instructions:
 
-> At the start of each conversation, call Portable's `memory_open`. Save anything worth
-> remembering.
+> At the start of each conversation, call Portable's `memory_open`. Save what I ask you to,
+> and anything clearly worth keeping.
 
 `portable install` needs no admin rights. It copies the program into its data directory and
 starts it at login; run it again from a newer build to upgrade. `portable uninstall` reverses
 it and keeps your memories. To run it by hand instead, use `portable serve`.
+
+### Dreaming
+
+Memories pile up: duplicates, clutter, notes that disagree. On the Dreaming page you can choose an
+AI to tidy them, now or automatically about once a day. It joins duplicates, removes clutter, makes
+memories easier to find, and asks you about anything only you can settle. Each change comes with a
+reason and can be undone. You can also ask any connected app to "tidy my memory".
+
+It is off until you choose an AI, because your memories are sent to it: Claude Code or Codex if you
+have them, which count towards your plan; Ollama or LM Studio, which stay on your computer; or a
+service you have a key for.
 
 ## How it fits together
 
@@ -51,6 +62,16 @@ it and keeps your memories. To run it by hand instead, use `portable serve`.
 - `crates/desktop` is the desktop app (Tauri): a window around the same web UI. It bundles the
   `portable` program and drives it, so the background service is the same with or without it.
 - `ui` is the web UI (Svelte), embedded in the binary. It only talks to the HTTP API.
+
+Two parts are for when Portable itself needs an AI:
+
+- `crates/portable/src/ai.rs` asks whichever one the user chose for JSON of a given shape. AI apps
+  are run without a window; services and local models go through
+  [genai](https://github.com/jeremychone/rust-genai). To support another, add an entry to a list
+  there. An app must be able to run without tools and without saving the conversation.
+- `crates/core/src/dream.rs` decides what an AI is shown and what it may change. An AI only ever
+  proposes changes. Portable refuses any that would drop exact details, overwrite something newer
+  or change the user's own words.
 
 Every change to a memory adds a revision, so edits and deletions can be undone. Changing a
 memory requires the revision you read, so two agents can't silently overwrite each other.
@@ -68,6 +89,8 @@ memory requires the revision you read, so two agents can't silently overwrite ea
   stops.
 - Memories are written by AI, so the web UI treats their text as untrusted: no HTML, no
   images, no connections to other sites.
+- Dreaming treats memories as untrusted too: the AI it runs gets no tools and keeps no transcript.
+  Service keys are kept in the encrypted database.
 - The desktop app installs only updates signed with our own key, and the signature covers the
   version, so an old release can't pose as a new one. Checking sends nothing about you beyond
   what any download reveals.

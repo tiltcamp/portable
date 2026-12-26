@@ -1,7 +1,7 @@
 //! Every operation Portable offers, defined once.
 
 use crate::{
-    Caller, Error, Result, Scope, Store,
+    Caller, Error, Result, Scope, Store, dream,
     memory::{Draft, Filter},
 };
 use schemars::{JsonSchema, schema_for};
@@ -88,10 +88,17 @@ static OPERATIONS: &[Operation] = &[
         Search,
         MemoryRead,
         [agent_tool, read_only],
-        "Search the full text of the user's shared memory. Best results first.",
-        |store, caller, i| json!({
-            "results": store.search(&i.query, i.project.as_deref(), i.limit.unwrap_or(10).clamp(1, 50) as usize)?
-        })
+        "Search the full text of the user's shared memory. Best results first. It matches words, \
+         not meaning, so include other words the memory might use.",
+        |store, caller, i| {
+            let limit = i.limit.unwrap_or(10).clamp(1, 50) as usize;
+            let results = store.search(&i.query, i.project.as_deref(), limit)?;
+            let mut found = json!({ "results": results });
+            if results.is_empty() {
+                found["hint"] = json!("Nothing has these words. Try others that mean the same.");
+            }
+            found
+        }
     ),
     op!(
         "memory.read",
@@ -106,31 +113,61 @@ static OPERATIONS: &[Operation] = &[
         Create,
         MemoryWrite,
         [agent_tool],
-        "Save something worth remembering in future conversations, in any of the user's AI \
-         apps. Use it when the user asks you to remember something, or when something is \
-         clearly worth keeping. If a memory on the subject already exists, update that instead.",
-        |store, caller, i| store.create_memory(
-            caller,
-            Draft {
-                project: i.project,
-                title: i.title,
-                summary: i.summary,
-                body: i.body,
+        "Save something that will still matter in future conversations, in any of the user's AI \
+         apps: what the user asks you to remember, and what they would otherwise have to tell you \
+         again. Leave out what can easily be looked up. Say how you know it (such as \"said on 2 \
+         May\"), and mark guesses as guesses. If a memory on the subject already exists, update \
+         that instead.",
+        |store, caller, i| {
+            let saved = store.create_memory(
+                caller,
+                Draft {
+                    project: i.project,
+                    title: i.title,
+                    summary: i.summary,
+                    body: i.body,
+                    keywords: i.keywords.unwrap_or_default(),
+                    pinned: i.pinned.unwrap_or_default(),
+                },
+            )?;
+            let similar = store.similar_to(&saved.id)?;
+            let mut result = json!(saved);
+            if !similar.is_empty() {
+                result["similar"] = json!(similar);
+                result["hint"] = json!(
+                    "If one of `similar` covers the same thing, add this to it and delete this one."
+                );
             }
-        )?
+            result
+        }
     ),
     op!(
         "memory.update",
         Update,
         MemoryWrite,
         [agent_tool],
-        "Correct or extend a memory. Fields you leave out stay the same. If it changed since \
-         you read it, you get the current version back to merge with.",
-        |store, caller, i| store.update_memory(caller, &i.id, &i.base_revision, |m| Draft {
-            project: i.project.or(m.project),
-            title: i.title.unwrap_or(m.title),
-            summary: i.summary.unwrap_or(m.summary),
-            body: i.body.unwrap_or(m.body),
+        "Correct or extend a memory, for instance when it turns out to be wrong. Fields you leave \
+         out stay the same. For small changes use `append` or `replace`, so that nothing else is \
+         lost. If it changed since you read it, you get the current version back to merge with.",
+        |store, caller, i| store.update_memory(caller, &i.id, &i.base_revision, |m| {
+            let body = match (i.body, i.append, i.replace) {
+                (body, None, None) => body.unwrap_or(m.body),
+                (None, Some(more), None) => format!("{}\n\n{}", m.body, more.trim()),
+                (None, None, Some(r)) => r.within(&m.body)?,
+                _ => {
+                    return Err(Error::Invalid(
+                        "use only one of body, append and replace".into(),
+                    ));
+                }
+            };
+            Ok(Draft {
+                project: i.project.or(m.project),
+                title: i.title.unwrap_or(m.title),
+                summary: i.summary.unwrap_or(m.summary),
+                body,
+                keywords: i.keywords.unwrap_or(m.keywords),
+                pinned: i.pinned.unwrap_or(m.pinned),
+            })
         })?
     ),
     op!(
@@ -143,6 +180,28 @@ static OPERATIONS: &[Operation] = &[
             store.delete_memory(caller, &i.id, &i.base_revision)?;
             json!({ "deleted": i.id })
         }
+    ),
+    op!(
+        "memory.tidy",
+        Nothing,
+        MemoryWrite,
+        [agent_tool, read_only],
+        "Get everything needed to tidy the user's memory, when they ask for that: merging \
+         duplicates, fixing unclear memories and removing worthless ones. Then call \
+         memory_tidy_apply.",
+        |store, caller, _i| json!({
+            "instructions": dream::INSTRUCTIONS,
+            "material": store.gather(100_000)?,
+        })
+    ),
+    op!(
+        "memory.tidy_apply",
+        TidyApply,
+        MemoryWrite,
+        [agent_tool, destructive],
+        "Carry out a plan made with memory_tidy. The user can undo each change in Portable. \
+         Afterwards tell them briefly what changed, and ask them anything only they can settle.",
+        |store, caller, i| store.apply(caller, &caller.name, &i.as_of, i.plan)?
     ),
     op!(
         "memory.history",
@@ -185,6 +244,36 @@ static OPERATIONS: &[Operation] = &[
         |store, caller, i| {
             store.erase(&i.id)?;
             json!({ "erased": i.id })
+        }
+    ),
+    op!(
+        "dream.list",
+        Limit,
+        Admin,
+        [read_only],
+        "List what dreaming changed and why, newest first.",
+        |store, caller, i| json!({ "dreams": store.dreams(i.limit.unwrap_or(20).clamp(1, 100))? })
+    ),
+    op!(
+        "dream.undo",
+        DreamItem,
+        Admin,
+        [],
+        "Undo one change made by dreaming.",
+        |store, caller, i| {
+            store.undo_dream(caller, i.item)?;
+            json!({ "undone": i.item })
+        }
+    ),
+    op!(
+        "dream.answer",
+        Answer,
+        Admin,
+        [],
+        "Answer a question from dreaming, or dismiss it with an empty answer.",
+        |store, caller, i| {
+            store.answer_dream(i.item, &i.answer)?;
+            json!({ "answered": i.item })
         }
     ),
     op!(
@@ -255,6 +344,11 @@ struct Create {
     /// if it has one, otherwise a short name. Omit for anything true everywhere, such as
     /// the user's preferences.
     project: Option<String>,
+    /// Other words someone might search for, such as "drink, espresso, morning" for a coffee
+    /// order. At most 300 characters.
+    keywords: Option<String>,
+    /// Always show it in the index. Only when the user asks for that.
+    pinned: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -270,8 +364,66 @@ struct Update {
     summary: Option<String>,
     /// New body. Replaces the whole body.
     body: Option<String>,
+    /// Text to add to the end of the body, as a new paragraph.
+    append: Option<String>,
+    /// Change one part of the body and leave the rest alone.
+    replace: Option<Replace>,
+    /// New search words. Replaces the old ones.
+    keywords: Option<String>,
+    /// Whether it is always in the index. Only change this when the user asks.
+    pinned: Option<bool>,
     /// Move to this project. An empty string makes it apply everywhere.
     project: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Replace {
+    /// Text now in the body, exactly. It must appear only once.
+    old: String,
+    /// What to put there instead.
+    new: String,
+}
+
+impl Replace {
+    fn within(&self, body: &str) -> Result<String> {
+        match body.matches(&self.old).count() {
+            _ if self.old.is_empty() => Err(Error::Invalid("replace.old is empty".into())),
+            1 => Ok(body.replacen(&self.old, &self.new, 1)),
+            0 => Err(Error::Invalid("replace.old isn't in the body".into())),
+            n => Err(Error::Invalid(format!(
+                "replace.old appears {n} times; include more of the text around it"
+            ))),
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TidyApply {
+    /// The `as_of` you got from memory_tidy.
+    as_of: String,
+    #[serde(flatten)]
+    plan: dream::Plan,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Limit {
+    /// 1 to 100. Defaults to 20.
+    limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DreamItem {
+    item: i64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    item: i64,
+    answer: String,
 }
 
 #[derive(Deserialize, JsonSchema)]

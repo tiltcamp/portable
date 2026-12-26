@@ -19,7 +19,11 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table};
 /// One line in the app's own instructions, for apps that would otherwise wait
 /// to be asked before using memory.
 pub const INSTRUCTION: &str = "At the start of each conversation, call Portable's `memory_open`. \
-                               Save anything worth remembering.";
+                               Save what I ask you to, and anything clearly worth keeping.";
+/// What it said in earlier versions, so that it can be updated or taken out.
+const OLD_INSTRUCTIONS: [&str; 1] = [
+    "At the start of each conversation, call Portable's `memory_open`. Save anything worth remembering.",
+];
 const NAME: &str = "portable";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
@@ -382,6 +386,11 @@ fn instruct(path: &Path) -> Result<()> {
         Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
         Err(e) => return Err(invalid(&e.to_string())),
     };
+    for old in OLD_INSTRUCTIONS {
+        if text.lines().any(|l| l == old) {
+            return replace(path, &text.replace(old, INSTRUCTION), false);
+        }
+    }
     // They may have put it in their own words.
     if text.contains("memory_open") {
         return Ok(());
@@ -397,12 +406,13 @@ fn uninstruct(path: &Path) -> Result<()> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Ok(());
     };
-    if !text.lines().any(|l| l == INSTRUCTION) {
+    let ours = |l: &str| l == INSTRUCTION || OLD_INSTRUCTIONS.contains(&l);
+    if !text.lines().any(ours) {
         return Ok(());
     }
     let kept: String = text
         .split_inclusive('\n')
-        .filter(|l| l.trim_end() != INSTRUCTION)
+        .filter(|l| !ours(l.trim_end()))
         .collect();
     let kept = kept.trim_end();
     let end = if kept.is_empty() { "" } else { "\n" };
