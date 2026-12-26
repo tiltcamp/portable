@@ -4,6 +4,9 @@ import MarkdownIt from "markdown-it";
 // as text, unsafe link types are dropped, and images are off because loading
 // one would tell its host you read the memory.
 const md = new MarkdownIt({ html: false, linkify: true }).disable("image");
+// Only what a browser should open. The desktop app acts on `portable:` links.
+const allowed = md.validateLink;
+md.validateLink = (url) => allowed(url) && (!/^[^/?#]*:/.test(url) || /^(https?|mailto):/i.test(url));
 md.renderer.rules.link_open = (tokens, i, options, _env, self) => {
   tokens[i]!.attrSet("target", "_blank");
   tokens[i]!.attrSet("rel", "noopener noreferrer");
