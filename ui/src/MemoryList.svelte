@@ -50,6 +50,17 @@
   const loading = $derived(term ? hits === null : !listing || listing.total < 0);
   const problem = $derived(term ? searchError : error);
 
+  // With nothing saved yet, what to suggest depends on whether an app could.
+  const nothingYet = $derived(listing?.all === 0);
+  let connected = $state<boolean>();
+  $effect(() => {
+    if (!nothingYet) return;
+    api.clients().then(
+      (clients) => (connected = clients.some((c) => !c.revoked_at)),
+      () => (connected = false),
+    );
+  });
+
   function shortcut(e: KeyboardEvent) {
     const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, dialog");
     if (e.key === "/" && !typing && input) {
@@ -78,9 +89,14 @@
       <div class="empty">
         {#if term}No memories match “{term}”.
         {:else if deleted}Nothing here.
-        {:else if listing?.all === 0}
-          <p>No memories yet. Connect an app, then tell it something worth remembering.</p>
-          <p><a href={href({ kind: "apps" })}>Connect an app</a></p>
+        {:else if nothingYet}
+          <p>No memories yet.</p>
+          {#if connected}
+            <p>Tell one of your AI apps something worth keeping, such as “Remember that I prefer short answers.”</p>
+          {:else if connected === false}
+            <p>Connect an app, then tell it something worth remembering.</p>
+            <p><a href={href({ kind: "apps" })}>Connect an app</a></p>
+          {/if}
         {:else}No memories here.{/if}
       </div>
     {/if}

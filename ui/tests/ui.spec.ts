@@ -45,6 +45,15 @@ test("write, edit, look back, restore", async ({ page, portable }) => {
   await expect(page.locator(".prose")).toContainText("no sugar");
 });
 
+test("an empty list suggests connecting an app, or using one", async ({ page, portable }) => {
+  await page.goto(portable.link());
+  await expect(page.getByRole("link", { name: "Connect an app" })).toBeVisible();
+  portable.cli("client", "add", "Codex");
+  await page.reload();
+  await expect(page.getByText("Tell one of your AI apps")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Connect an app" })).toBeHidden();
+});
+
 test("delete, restore, then erase forever", async ({ page, portable }) => {
   const { id } = portable.add("Old address", "12 Elm Row");
   await page.goto(portable.link());
