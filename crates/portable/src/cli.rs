@@ -6,10 +6,15 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
-use std::{io::Read, path::PathBuf, process::Command as Process};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    process::Command as Process,
+    time::{Duration, Instant},
+};
 
 /// PORT on a phone keypad.
-const DEFAULT_PORT: u16 = 7678;
+pub const DEFAULT_PORT: u16 = 7678;
 
 #[derive(Parser)]
 #[command(
@@ -43,11 +48,15 @@ enum Command {
     },
     /// Run in the background from now on, starting at login (also upgrades)
     Install {
-        #[arg(long, default_value_t = DEFAULT_PORT)]
-        port: u16,
+        /// Defaults to the one used last time, or 7678
+        #[arg(long)]
+        port: Option<u16>,
         /// Unlock with the passphrase in this file, not the OS keychain
         #[arg(long, env = "PORTABLE_PASSPHRASE_FILE", value_name = "FILE")]
         passphrase_file: Option<PathBuf>,
+        /// Do nothing if this version, or a newer one, is already running
+        #[arg(long)]
+        if_needed: bool,
     },
     /// Stop running in the background; your memories are kept
     Uninstall {
@@ -196,9 +205,13 @@ pub fn run() -> Result<()> {
         Command::Install {
             port,
             passphrase_file,
+            if_needed,
         } => {
             let service = Service::new(&home)?;
-            service.install(port, passphrase_file.as_deref())?;
+            if if_needed && up_to_date(&home, &service) {
+                return Ok(());
+            }
+            let port = service.install(port, passphrase_file)?;
             println!(
                 "Portable is running at http://127.0.0.1:{port} and will start when you log in."
             );
@@ -270,6 +283,23 @@ pub fn run() -> Result<()> {
         show(operation, &result, &api.base);
     }
     Ok(())
+}
+
+/// A server someone started by hand is theirs to manage, whatever its version.
+fn up_to_date(home: &Path, service: &Service) -> bool {
+    let running = || Runtime::load(home).and_then(|r| Api::connect(r).status());
+    let installed = service.installed();
+    // At login the service may be starting at the same moment as we are.
+    let deadline = Instant::now() + Duration::from_secs(if installed { 10 } else { 0 });
+    let status = loop {
+        match running() {
+            Ok(status) => break status,
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) => return false,
+        }
+    };
+    let version = |v: &str| -> Vec<u32> { v.split('.').map_while(|n| n.parse().ok()).collect() };
+    !installed || version(text(&status, "version")) >= version(env!("CARGO_PKG_VERSION"))
 }
 
 impl Memory {

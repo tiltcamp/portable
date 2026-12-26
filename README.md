@@ -18,6 +18,12 @@ mise run build
 ./target/release/portable open               # view memories and connect apps
 ```
 
+The Connected apps page sets up Claude Code, Claude Desktop and Codex with one click, as does
+`portable app connect`. Both edit those apps' own settings files, and disconnecting undoes it.
+
+There is also a desktop app, with a window and a menu bar icon, which isn't in the releases yet.
+`mise run app` builds it into `target/release/bundle`.
+
 Apps connect over HTTP. For those that can only launch a program, such as Claude Desktop,
 `portable connect` passes messages to the server; the Connected apps page has the settings.
 
@@ -36,6 +42,8 @@ it and keeps your memories. To run it by hand instead, use `portable serve`.
   defined once with its input, permission and description.
 - `crates/portable` is the binary. The web UI, MCP (`/mcp`), the HTTP API (`/api/v1`, unstable) and the
   CLI are thin layers over those operations. To add a feature, add an operation.
+- `crates/desktop` is the desktop app (Tauri): a window around the same web UI. It bundles the
+  `portable` program and drives it, so the background service is the same with or without it.
 - `ui` is the web UI (Svelte), embedded in the binary. It only talks to the HTTP API.
 
 Every change to a memory adds a revision, so edits and deletions can be undone. Changing a
@@ -66,6 +74,8 @@ mise run serve          # run from source
 mise run ui:dev         # live-reloading UI, alongside `serve`
 mise run check          # lint and test; run before committing
 mise run test:keychain  # uses the real OS keychain
+mise run app            # build the desktop app
+mise run app:lint       # check the desktop app's code
 mise run test:service   # installs and removes a real background service
 ```
 

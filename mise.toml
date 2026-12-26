@@ -70,18 +70,33 @@ description = "Install, crash, upgrade and remove a real background service"
 depends = ["ui"]
 run = "cargo test -p portable --test service -- --ignored"
 
+[tasks.app]
+description = "Build the desktop app and its installer"
+depends = ["build"]
+dir = "crates/desktop"
+tools = { "npm:@tauri-apps/cli" = "2.13.1" }
+run = ["node bundle-program.mjs", "tauri build"]
+
+[tasks."app:lint"]
+description = "Check the desktop app's code"
+depends = ["build:debug"]
+run = [
+  "node crates/desktop/bundle-program.mjs debug",
+  "cargo clippy -p portable-desktop --all-targets -- -D warnings",
+]
+
 [tasks.lint]
 description = "Check formatting, lints and types"
 depends = ["ui"]
 run = [
-  "cargo fmt --check",
+  "cargo fmt --all --check",
   "cargo clippy --all-targets -- -D warnings",
   "cd ui && npm run check",
 ]
 
 [tasks.fmt]
 description = "Format the Rust code"
-run = "cargo fmt"
+run = "cargo fmt --all"
 
 [tasks.check]
 description = "Everything that should pass before a commit"

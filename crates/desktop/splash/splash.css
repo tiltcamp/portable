@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; color: light-dark(#1b2420, #e4eae6); background: light-dark(#eff2f0, #131715); }
+body { display: grid; justify-items: center; align-content: center; gap: 10px; height: 100vh; margin: 0; padding: 24px; box-sizing: border-box; text-align: center; cursor: default; }
+h1 { margin: 0; font-size: 22px; }
+p { max-width: 440px; margin: 0; overflow-wrap: anywhere; }
+a { padding: 6px 14px; border-radius: 7px; background: light-dark(#1f6b57, #7cc7ae); color: light-dark(#fff, #10201a); text-decoration: none; }
+a[hidden] { display: none; }

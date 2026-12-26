@@ -7,6 +7,7 @@
 
 use crate::{runtime, runtime::Runtime, vault};
 use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -15,6 +16,14 @@ use std::{
 
 const NAME: &str = "com.github.tiltcamp.portable";
 const LAST_ERROR: &str = "last-error.txt";
+const CHOICES: &str = "service.json";
+
+/// How it was installed, so that upgrading keeps it that way.
+#[derive(Default, Serialize, Deserialize)]
+struct Choices {
+    port: Option<u16>,
+    passphrase_file: Option<PathBuf>,
+}
 
 pub struct Service {
     /// What the operating system knows the service as.
@@ -51,7 +60,15 @@ impl Service {
         platform::registered(self)
     }
 
-    pub fn install(&self, port: u16, passphrase_file: Option<&Path>) -> Result<()> {
+    /// Returns the port it runs on.
+    pub fn install(&self, port: Option<u16>, passphrase_file: Option<PathBuf>) -> Result<u16> {
+        let choices = self.home.join(CHOICES);
+        let last: Choices = std::fs::read(&choices)
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default();
+        let port = port.or(last.port).unwrap_or(crate::cli::DEFAULT_PORT);
+        let passphrase_file = passphrase_file.or(last.passphrase_file);
         if passphrase_file.is_none() && std::env::var_os("PORTABLE_PASSPHRASE").is_some() {
             bail!(
                 "a background service can't see PORTABLE_PASSPHRASE; put the passphrase in a \
@@ -87,7 +104,13 @@ impl Service {
             // Don't leave something broken retrying forever.
             let _ = platform::unregister(self);
         }
-        started
+        started?;
+        let chosen = Choices {
+            port: Some(port),
+            passphrase_file,
+        };
+        std::fs::write(&choices, serde_json::to_vec(&chosen)?)?;
+        Ok(port)
     }
 
     fn wait_until_ready(&self) -> Result<()> {
@@ -112,6 +135,7 @@ impl Service {
             platform::unregister(self)?;
         }
         let _ = std::fs::remove_file(self.home.join(LAST_ERROR));
+        let _ = std::fs::remove_file(self.home.join(CHOICES));
         if self.binary.exists() && std::fs::remove_file(&self.binary).is_err() {
             // Windows won't delete a program while it is running, as when the
             // installed copy is the one uninstalling itself.

@@ -1,12 +1,18 @@
 <script lang="ts">
   import Copy from "./Copy.svelte";
   let { busy }: { busy: boolean } = $props();
+
+  // The desktop app watches for this address, and answers with a new link.
+  const inApp = "portableApp" in window;
+  $effect(() => {
+    if (inApp && !busy) location.href = "portable:sign-in";
+  });
 </script>
 
 <div class="wrap">
   <img src="/icon.svg" alt="" width="52" height="52" />
   <h1>Portable</h1>
-  {#if busy}
+  {#if busy || inApp}
     <p class="muted">Signing you in…</p>
   {:else}
     <p>To keep your memory private, this page only opens from Portable itself. Run:</p>
