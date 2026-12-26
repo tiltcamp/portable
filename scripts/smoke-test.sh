@@ -15,7 +15,12 @@ fail() { echo "FAILED: $1" >&2; exit 1; }
 
 "$@" serve --port 0 &
 server=$!
-trap 'kill $server 2>/dev/null; wait $server 2>/dev/null; rm -rf "$PORTABLE_HOME" || true' EXIT
+cleanup() {
+  kill $server 2>/dev/null || true
+  wait $server 2>/dev/null || true
+  rm -rf "$PORTABLE_HOME" || true
+}
+trap cleanup EXIT
 for _ in $(seq 60); do
   "$@" status >/dev/null 2>&1 && ready=1 && break
   kill -0 $server 2>/dev/null || fail "the server stopped"
