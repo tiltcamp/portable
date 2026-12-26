@@ -242,7 +242,11 @@ jobs:
       - name: Unpack
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then tar -xzf "$FOLDER.tar.gz"; else unzip -q "$FOLDER.zip"; fi
+          case $RUNNER_OS in
+            Linux) tar -xzf "$FOLDER.tar.gz" ;;
+            macOS) unzip -q "$FOLDER.zip" ;;
+            Windows) 7z x "$FOLDER.zip" ;;
+          esac
       - name: Try it
         shell: bash
         run: scripts/smoke-test.sh "$VERSION" "$FOLDER/portable"
