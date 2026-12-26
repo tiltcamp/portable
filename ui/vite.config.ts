@@ -1,10 +1,27 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
-import { defineConfig } from "vite";
+import { execFileSync } from "node:child_process";
+import { defineConfig, type Plugin } from "vite";
 
-const server = "http://127.0.0.1:7678";
+const server = process.env.PORTABLE_DEV_SERVER ?? "http://127.0.0.1:7679";
+
+// For `mise run dev`: signs the page in again whenever the server restarts.
+const devSignIn: Plugin = {
+  name: "dev-sign-in",
+  apply: "serve",
+  configureServer({ middlewares }) {
+    middlewares.use("/dev-sign-in", (_, response) => {
+      try {
+        const link = execFileSync(process.env.PORTABLE_DEV_PROGRAM!, ["open", "--print"], { encoding: "utf8" });
+        response.end(new URL(link.trim()).hash);
+      } catch {
+        response.writeHead(503).end();
+      }
+    });
+  },
+};
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), devSignIn],
   build: {
     // Fixed names, because the Rust binary embeds these exact files.
     rollupOptions: {
@@ -16,7 +33,7 @@ export default defineConfig({
     assetsInlineLimit: 0,
   },
   server: {
-    // For `npm run dev`: forward API calls as if they came from Portable's own page.
+    // For `mise run dev`: forward API calls as if they came from Portable's own page.
     proxy: { "/api": { target: server, changeOrigin: true, headers: { origin: server } } },
   },
 });

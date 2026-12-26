@@ -79,16 +79,18 @@ memory requires the revision you read, so two agents can't silently overwrite ea
 ## Development
 
 ```sh
-mise run serve          # run from source
-mise run ui:dev         # live-reloading UI, alongside `serve`
+mise run dev            # a separate copy with sample data, which reloads as you edit
+mise run dev:app        # the same copy in the desktop app
+mise run dev:cli ...    # run a `portable` command against it
 mise run check          # lint and test; run before committing
-mise run test:keychain  # uses the real OS keychain
-mise run app            # build the desktop app
 mise run app:lint       # check the desktop app's code
+mise run app            # build the desktop app and its installer
+mise run test:keychain  # uses the real OS keychain
 mise run test:service   # installs and removes a real background service
 ```
 
-To sign in to the live-reloading UI, run `portable open --print` and change the port to 5173.
+The copy keeps its data in `.dev`; delete that folder to start over. [AGENTS.md](AGENTS.md) has the
+working agreement, for people as much as for AI agents.
 
 `mise tasks` lists the rest.
 

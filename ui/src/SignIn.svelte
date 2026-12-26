@@ -6,6 +6,16 @@
   const inApp = "portableApp" in window;
   $effect(() => {
     if (inApp && !busy) location.href = "portable:sign-in";
+    // Never true in a real build, where this is left out.
+    if (import.meta.env.DEV && !busy) {
+      const attempt = async () => {
+        const response = await fetch("/dev-sign-in").catch(() => null);
+        if (response?.ok) location.hash = await response.text();
+      };
+      attempt();
+      const timer = setInterval(attempt, 1000);
+      return () => clearInterval(timer);
+    }
   });
 </script>
 

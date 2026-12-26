@@ -17,11 +17,21 @@ run = "npm run build"
 sources = ["src/**/*", "public/*", "index.html", "vite.config.ts", "package-lock.json"]
 outputs = ["dist/index.html", "dist/app.js", "dist/app.css", "dist/icon.svg", "dist/licenses.json"]
 
-[tasks."ui:dev"]
-description = "Live-reloading UI on port 5173, using a server started with `mise run serve`"
-depends = ["ui:install"]
-dir = "ui"
-run = "npm run dev"
+[tasks.dev]
+description = "Run a separate copy with sample data that reloads as you edit"
+depends = ["ui"]
+raw = true
+run = "node scripts/dev.mjs"
+
+[tasks."dev:app"]
+description = "Open the running dev copy in the desktop app"
+raw = true
+run = "node scripts/dev.mjs --app"
+
+[tasks."dev:cli"]
+description = "Run a `portable` command against the dev copy"
+raw = true
+run = "node scripts/dev.mjs --"
 
 [tasks.build]
 description = "Build the release binary"
@@ -37,11 +47,6 @@ run = [
   "cargo-about generate --locked --fail --format json --workspace -c about.toml -o target/licenses.json",
   "node scripts/notices.mjs target/licenses.json target/notices",
 ]
-
-[tasks.serve]
-description = "Run the server from source"
-depends = ["ui"]
-run = "cargo run -- serve"
 
 # Tests launch this binary, so it must not be rebuilt while they run.
 [tasks."build:debug"]
