@@ -1,6 +1,6 @@
 //! The command line: a client of the server's HTTP API.
 
-use crate::{runtime, runtime::Runtime, server, service, service::Service, vault, web};
+use crate::{connect, runtime, runtime::Runtime, server, service, service::Service, vault, web};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
@@ -61,6 +61,9 @@ enum Command {
     },
     /// Check that the server is running
     Status,
+    /// Connect an app that can only launch programs, such as Claude Desktop
+    #[command(after_help = "The app launches this itself, with its token in PORTABLE_TOKEN.")]
+    Connect,
     /// Read and change memories
     #[command(subcommand)]
     Memory(Memory),
@@ -234,6 +237,7 @@ pub fn run() -> Result<()> {
             }
             return web::launch(&home, &url);
         }
+        Command::Connect => return connect::run(&home),
         Command::Memory(m) => m.into_request()?,
         Command::Client(c) => c.into_request(),
     };
@@ -344,6 +348,17 @@ fn stdin_or(body: String) -> Result<String> {
     Ok(text)
 }
 
+/// For talking to the server on this machine and nowhere else.
+pub fn local_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        // Never let HTTP_PROXY route a token off this machine.
+        .proxy(None)
+        .max_redirects(0)
+        .build()
+        .into()
+}
+
 pub struct Api {
     agent: ureq::Agent,
     base: String,
@@ -352,15 +367,8 @@ pub struct Api {
 
 impl Api {
     pub fn connect(runtime: Runtime) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            // Never let HTTP_PROXY route the owner token off this machine.
-            .proxy(None)
-            .max_redirects(0)
-            .build()
-            .into();
         Self {
-            agent,
+            agent: local_agent(),
             base: format!("http://127.0.0.1:{}", runtime.port),
             authorization: format!("Bearer {}", runtime.owner_token),
         }

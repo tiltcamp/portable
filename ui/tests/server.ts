@@ -8,6 +8,7 @@ import { join } from "node:path";
 const binary = join(import.meta.dirname, "../../target/debug/portable");
 
 export interface Portable {
+  home: string;
   cli(...args: string[]): any;
   link(): string;
   /** Saves a memory as someone other than the browser user would see it. */
@@ -26,6 +27,7 @@ export const test = base.extend<{ portable: Portable }>({
     const run = (args: string[]) => execFileSync(binary, args, { env, encoding: "utf8" });
     const cli = (...args: string[]) => JSON.parse(run(["--json", ...args]));
     await use({
+      home,
       cli,
       link: () => run(["open", "--print"]).trim(),
       add: (title, body, project) =>

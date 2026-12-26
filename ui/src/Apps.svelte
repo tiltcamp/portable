@@ -4,7 +4,7 @@
   import Confirm from "./Confirm.svelte";
   import Copy from "./Copy.svelte";
 
-  const PRESETS = ["Claude Code", "Codex", "Other"] as const;
+  const PRESETS = ["Claude Code", "Claude Desktop", "Codex", "Other"] as const;
   const url = `${location.origin.replace("localhost", "127.0.0.1")}/mcp`;
 
   let clients = $state.raw<Client[] | null>(null);
@@ -13,7 +13,7 @@
   let name = $state("");
   let readOnly = $state(false);
   let busy = $state(false);
-  let added = $state.raw<{ preset: string; name: string; token: string } | null>(null);
+  let added = $state.raw<{ preset: string; name: string; token: string; program: string } | null>(null);
   let revoking = $state.raw<Client | null>(null);
 
   const active = $derived(clients?.filter((c) => !c.revoked_at) ?? []);
@@ -32,12 +32,21 @@
     return () => clearInterval(timer);
   });
 
+  /** Claude Desktop can't use a local address, so it launches Portable instead. */
+  const desktopConfig = (program: string, token: string) =>
+    JSON.stringify(
+      { mcpServers: { portable: { command: program, args: ["connect"], env: { PORTABLE_TOKEN: token } } } },
+      null,
+      2,
+    );
+
   async function add(event: Event) {
     event.preventDefault();
     busy = true;
     try {
+      const program = await api.program();
       const client = await api.addClient(preset === "Other" ? name : preset, readOnly);
-      added = { preset, name: client.name, token: client.token };
+      added = { preset, name: client.name, token: client.token, program };
       name = "";
       await load();
     } catch (e) {
@@ -77,6 +86,10 @@
       {#if added.preset === "Claude Code"}
         <p>Run this in a terminal, then start a new Claude Code session:</p>
         <Copy text={`claude mcp add --scope user --transport http portable ${url} --header "Authorization: Bearer ${added.token}"`} />
+      {:else if added.preset === "Claude Desktop"}
+        <p>In Claude, open Settings, then Developer, then Edit Config. Put this in the file it shows you:</p>
+        <Copy text={desktopConfig(added.program, added.token)} />
+        <p>If the file already has <code>mcpServers</code>, add only the <code>portable</code> part inside it. Then quit Claude and open it again.</p>
       {:else if added.preset === "Codex"}
         <p>Set this wherever Codex runs, such as your shell profile:</p>
         <Copy text={`export PORTABLE_TOKEN=${added.token}`} />

@@ -67,11 +67,11 @@ class Session {
 }
 export const session = new Session();
 
-async function post<T>(path: string, token: string, body: unknown): Promise<T> {
+async function send<T>(method: string, path: string, token: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api/v1/${path}`, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
     });
@@ -91,10 +91,10 @@ async function post<T>(path: string, token: string, body: unknown): Promise<T> {
 }
 
 const call = <T>(operation: string, input: unknown = {}) =>
-  post<T>(operation, session.token ?? "", input);
+  send<T>("POST", operation, session.token ?? "", input);
 
 export async function signIn(code: string) {
-  session.set((await post<{ token: string }>("session", code, {})).token);
+  session.set((await send<{ token: string }>("POST", "session", code, {})).token);
 }
 
 export interface Fields {
@@ -120,6 +120,9 @@ export const api = {
     call<{ revisions: Revision[] }>("memory/history", { id }).then((r) => r.revisions),
   restore: (id: string, revision: string) => call<Memory>("memory/restore", { id, revision }),
   erase: (id: string) => call("memory/erase", { id }),
+  /** Where Portable is installed. */
+  program: () =>
+    send<{ program: string }>("GET", "status", session.token ?? "").then((r) => r.program),
   clients: () => call<{ clients: Client[] }>("client/list").then((r) => r.clients),
   addClient: (name: string, read_only: boolean) =>
     call<{ id: string; name: string; token: string }>("client/create", { name, read_only }),

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { expect, test } from "./server";
 
 test("needs a fresh link to get in", async ({ page, portable, browser }) => {
@@ -152,6 +153,22 @@ test("connect and disconnect an app", async ({ page, portable, request }) => {
   await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
   await expect(page.getByText("No apps connected yet.")).toBeVisible();
   expect((await open()).status()).toBe(401);
+});
+
+test("Claude Desktop gets settings that work", async ({ page, portable }) => {
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: "Connected apps" }).click();
+  await page.getByText("Claude Desktop", { exact: true }).click();
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const { command, args, env } = JSON.parse(await page.getByText('"mcpServers"').innerText())
+    .mcpServers.portable;
+  const request = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_open", arguments: {} } };
+  const { stdout } = spawnSync(command, args, {
+    env: { ...process.env, PORTABLE_HOME: portable.home, ...env },
+    input: `${JSON.stringify(request)}\n`,
+    encoding: "utf8",
+  });
+  expect(JSON.parse(stdout).result.isError).toBe(false);
 });
 
 test("works in a narrow window", async ({ page, portable }) => {

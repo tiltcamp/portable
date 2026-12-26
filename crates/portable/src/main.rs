@@ -1,4 +1,5 @@
 mod cli;
+mod connect;
 mod mcp;
 mod runtime;
 mod server;

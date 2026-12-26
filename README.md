@@ -18,6 +18,9 @@ mise run build
 ./target/release/portable open               # view memories and connect apps
 ```
 
+Apps connect over HTTP. For those that can only launch a program, such as Claude Desktop,
+`portable connect` passes messages to the server; the Connected apps page has the settings.
+
 For apps that ignore MCP server instructions, add this to their personal instructions:
 
 > At the start of each conversation, call Portable's `memory_open`. Save anything worth

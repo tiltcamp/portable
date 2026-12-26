@@ -208,7 +208,11 @@ fn unauthorized() -> Response {
 }
 
 async fn status() -> Json<Value> {
-    Json(json!({ "version": env!("CARGO_PKG_VERSION") }))
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        // Apps that launch `portable connect` need to know where it is.
+        "program": std::env::current_exe().ok(),
+    }))
 }
 
 async fn operation(

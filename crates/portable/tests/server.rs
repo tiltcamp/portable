@@ -410,3 +410,127 @@ fn command_line_text_may_start_with_a_dash() {
         .unwrap();
     assert_eq!(found["results"][0]["id"], m["id"]);
 }
+
+/// Runs `portable connect` the way an app would.
+struct Bridge {
+    process: Child,
+    output: BufReader<std::process::ChildStdout>,
+}
+
+impl Bridge {
+    fn start(home: &Path, token: &str) -> Self {
+        let mut process = command(home)
+            .arg("connect")
+            .env("PORTABLE_TOKEN", token)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(process.stdout.take().unwrap());
+        Self { process, output }
+    }
+
+    fn send(&mut self, line: &str) {
+        writeln!(self.process.stdin.as_mut().unwrap(), "{line}").unwrap();
+    }
+
+    fn receive(&mut self) -> Value {
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"))
+    }
+
+    fn ask(&mut self, id: u32, method: &str, params: Value) -> Value {
+        let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        self.send(&request.to_string());
+        let reply = self.receive();
+        assert_eq!(reply["id"], id, "{reply}");
+        reply
+    }
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+#[test]
+fn apps_can_connect_over_standard_input() {
+    let s = Server::start();
+    let mut app = Bridge::start(s.home.path(), &s.token("Desktop", &[]));
+    let hello = app.ask(1, "initialize", initialize());
+    assert_eq!(hello["result"]["serverInfo"]["name"], "portable");
+    // Unanswered, so the next reply read must belong to the next question.
+    app.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    let saved = app.ask(
+        2,
+        "tools/call",
+        json!({ "name": "memory_create", "arguments": {
+            "title": "Tea", "summary": "s", "body": "two\nlines — ünïcode" } }),
+    );
+    let memory = &saved["result"]["structuredContent"];
+    assert_eq!(memory["updated_by"], "Desktop", "{saved}");
+    assert_eq!(memory["body"], "two\nlines — ünïcode");
+
+    // The current protocol names its version in each message.
+    let meta = json!({ "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "t", "version": "1" } } });
+    let discovered = app.ask(3, "server/discover", meta.clone());
+    assert!(
+        discovered.to_string().contains("memory_open"),
+        "{discovered}"
+    );
+    let mut call = meta;
+    call["name"] = "memory_open".into();
+    call["arguments"] = json!({});
+    let index = app.ask(4, "tools/call", call);
+    assert_eq!(
+        index["result"]["structuredContent"]["memories"][0]["title"], "Tea",
+        "{index}"
+    );
+
+    app.send("nonsense");
+    assert_eq!(app.receive()["error"]["code"], -32700);
+
+    // It ends when the app closes it.
+    drop(app.process.stdin.take());
+    assert!(app.process.wait().unwrap().success());
+}
+
+#[test]
+fn a_bridge_grants_nothing_by_itself() {
+    let s = Server::start();
+    let mut stranger = Bridge::start(s.home.path(), "ptbl_guess");
+    let refused = stranger.ask(1, "tools/list", json!({}));
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("disconnected"),
+        "{refused}"
+    );
+    let out = command(s.home.path()).arg("connect").output().unwrap();
+    assert!(!out.status.success(), "a token is required");
+}
+
+#[test]
+fn a_bridge_waits_for_the_server() {
+    let s = Server::start();
+    let token = s.token("Desktop", &[]);
+    let address = s.home.path().join("runtime.json");
+    let aside = s.home.path().join("aside.json");
+    std::fs::rename(&address, &aside).unwrap();
+    let mut early = Bridge::start(s.home.path(), &token);
+    early.send(
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": initialize() })
+        .to_string(),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    std::fs::rename(&aside, &address).unwrap();
+    assert!(early.receive()["result"].is_object());
+}
