@@ -17,7 +17,8 @@ struct Server {
 fn command(home: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_portable"));
     c.env("PORTABLE_HOME", home)
-        .env("PORTABLE_PASSPHRASE", "test passphrase");
+        .env("PORTABLE_PASSPHRASE", "test passphrase")
+        .env("PORTABLE_TEST_USER", home.join("user"));
     c
 }
 
@@ -533,4 +534,172 @@ fn a_bridge_waits_for_the_server() {
     std::thread::sleep(std::time::Duration::from_millis(600));
     std::fs::rename(&aside, &address).unwrap();
     assert!(early.receive()["result"].is_object());
+}
+
+const CODEX: &str =
+    "# mine\nmodel = \"x\"\n\n[mcp_servers.other]\nurl = \"https://example.com\" # keep\n";
+const CLAUDE: &str = r#"{
+  "zebra": 0.1234567890123456,
+  "mcpServers": {
+    "other": {
+      "command": "x"
+    }
+  },
+  "apple": [
+    1
+  ]
+}
+"#;
+
+/// A home directory where each app has been used, and what is in its files.
+fn apps(s: &Server) -> [(&'static str, std::path::PathBuf, &'static str); 3] {
+    let user = s.home.path().join("user");
+    let files = [
+        ("claude-code", user.join(".claude.json"), CLAUDE),
+        (
+            "claude-desktop",
+            user.join("Claude/claude_desktop_config.json"),
+            CLAUDE,
+        ),
+        ("codex", user.join(".codex/config.toml"), CODEX),
+    ];
+    for (_, path, text) in &files {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    files
+}
+
+fn key_in(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    let start = text.find("ptbl_").expect(&text);
+    text[start..start + 69].into()
+}
+
+#[test]
+fn connecting_an_app_changes_only_our_entry() {
+    let s = Server::start();
+    for (app, path, before) in apps(&s) {
+        s.cli(&["app", "connect", app]).unwrap();
+        let after = std::fs::read_to_string(&path).unwrap();
+        let key = key_in(&path);
+        assert_eq!(s.tool(&key, "memory_open", json!({}))["isError"], false);
+        for line in before.lines().filter(|l| l.len() > 3) {
+            assert!(
+                after.contains(line.trim_end_matches(',')),
+                "{line}\n{after}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "it holds a key");
+        }
+
+        // Connecting again replaces the key rather than leaving two.
+        s.cli(&["app", "connect", app, "--read-only"]).unwrap();
+        let newer = key_in(&path);
+        assert_eq!(
+            s.cli(&["app", "list"]).unwrap()["apps"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        let auth = format!("Bearer {key}");
+        let old = [("Authorization", auth.as_str())];
+        assert_eq!(s.post("/api/v1/memory/open", &old, &json!({})).0, 401);
+
+        s.cli(&["app", "disconnect", app]).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let auth = format!("Bearer {newer}");
+        let old = [("Authorization", auth.as_str())];
+        assert_eq!(s.post("/api/v1/memory/open", &old, &json!({})).0, 401);
+    }
+    assert!(!s.home.path().join("user/.claude.json.lock").exists());
+}
+
+#[test]
+fn connecting_gives_up_rather_than_guess() {
+    let s = Server::start();
+    let [(_, claude, _), _, (_, codex, _)] = apps(&s);
+    let theirs = r#"{"mcpServers":{"portable":{"command":"something-else"}}}"#;
+    for (app, path, text) in [
+        ("claude-code", &claude, "{ not json"),
+        ("claude-code", &claude, theirs),
+        ("claude-code", &claude, r#"{"mcpServers":[]}"#),
+        ("codex", &codex, "= not toml"),
+    ] {
+        std::fs::write(path, text).unwrap();
+        s.cli(&["app", "connect", app]).unwrap_err();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    }
+    std::fs::write(&claude, theirs).unwrap();
+    s.cli(&["app", "disconnect", "claude-code"]).unwrap();
+    assert_eq!(std::fs::read_to_string(&claude).unwrap(), theirs);
+
+    let clients = s.cli(&["client", "list"]).unwrap();
+    for client in clients["clients"].as_array().unwrap() {
+        assert!(!client["revoked_at"].is_null(), "a key was left behind");
+    }
+
+    // Agents can't rewire other apps.
+    let auth = format!("Bearer {}", s.token("Agent", &[]));
+    let headers = [("Authorization", auth.as_str())];
+    let request = json!({ "app": "codex" });
+    assert_eq!(s.post("/api/v1/app/connect", &headers, &request).0, 403);
+}
+
+#[test]
+fn connecting_waits_for_claude_code_to_finish_saving() {
+    let s = Server::start();
+    let [(_, claude, _), ..] = apps(&s);
+    let lock = s.home.path().join("user/.claude.json.lock");
+    std::fs::create_dir(&lock).unwrap();
+    let saving = std::thread::spawn({
+        let (claude, lock) = (claude.clone(), lock.clone());
+        move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            std::fs::write(claude, r#"{"saved": true}"#).unwrap();
+            std::fs::remove_dir(lock).unwrap();
+        }
+    });
+    s.cli(&["app", "connect", "claude-code"]).unwrap();
+    saving.join().unwrap();
+    key_in(&claude);
+    assert!(std::fs::read_to_string(&claude).unwrap().contains("saved"));
+}
+
+#[test]
+fn instructions_are_added_once_and_removed_cleanly() {
+    let s = Server::start();
+    apps(&s);
+    let file = s.home.path().join("user/.claude/CLAUDE.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // Often a link into a folder of settings kept elsewhere.
+    let real = s.home.path().join("dotfiles.md");
+    std::fs::write(&real, "# Mine\n\nBe brief.\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &file).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(&real, &file).unwrap();
+    let read = || std::fs::read_to_string(&file).unwrap();
+
+    for _ in 0..2 {
+        let done = s.cli(&["app", "connect", "claude-code"]).unwrap();
+        assert_eq!(done["instructed"], true);
+        assert!(read().starts_with("# Mine\n\nBe brief.\n\n"), "{}", read());
+        assert_eq!(read().matches("memory_open").count(), 1);
+    }
+    s.cli(&["app", "disconnect", "claude-code"]).unwrap();
+    assert_eq!(read(), "# Mine\n\nBe brief.\n");
+    #[cfg(unix)]
+    assert!(file.is_symlink());
+
+    // Someone's own wording is left alone.
+    std::fs::write(&file, "Use memory_open first.\n").unwrap();
+    s.cli(&["app", "connect", "claude-code"]).unwrap();
+    s.cli(&["app", "disconnect", "claude-code"]).unwrap();
+    assert_eq!(read(), "Use memory_open first.\n");
 }

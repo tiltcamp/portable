@@ -43,6 +43,20 @@ export interface Client {
   revoked_at: string | null;
 }
 
+/** An AI app that Portable can set up by itself. */
+export interface App {
+  app: string;
+  name: string;
+  found: boolean;
+  client_id: string | null;
+}
+export interface Connected {
+  name: string;
+  next: string;
+  /** Whether its instructions now mention Portable. */
+  instructed: boolean;
+}
+
 export class ApiError extends Error {
   constructor(
     public code: string,
@@ -126,6 +140,9 @@ export const api = {
   clients: () => call<{ clients: Client[] }>("client/list").then((r) => r.clients),
   addClient: (name: string, read_only: boolean) =>
     call<{ id: string; name: string; token: string }>("client/create", { name, read_only }),
+  apps: () => call<{ apps: App[] }>("app/list").then((r) => r.apps),
+  connect: (app: string) => call<Connected>("app/connect", { app }),
+  disconnect: (app: string) => call("app/disconnect", { app }),
   revokeClient: (id: string) => call("client/revoke", { id }),
 };
 

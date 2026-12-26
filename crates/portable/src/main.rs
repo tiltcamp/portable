@@ -4,6 +4,7 @@ mod mcp;
 mod runtime;
 mod server;
 mod service;
+mod setup;
 mod vault;
 mod web;
 

@@ -146,11 +146,11 @@ impl Store {
         Ok(())
     }
 
-    /// Resolves a bearer token. Looking up by hash of a 256-bit random secret
+    /// Whose token this is. Looking up by hash of a 256-bit random secret
     /// leaves nothing useful to learn from timing.
-    pub fn authenticate(&self, token: &str) -> Result<Option<Caller>> {
-        let conn = self.conn();
-        let caller = conn
+    pub fn identify(&self, token: &str) -> Result<Option<Caller>> {
+        let caller = self
+            .conn()
             .query_row(
                 "SELECT id, name, scopes FROM clients
                  WHERE token_hash = ?1 AND revoked_at IS NULL",
@@ -164,9 +164,15 @@ impl Store {
                 },
             )
             .optional()?;
+        Ok(caller)
+    }
+
+    /// Resolves a bearer token and notes that it was used.
+    pub fn authenticate(&self, token: &str) -> Result<Option<Caller>> {
+        let caller = self.identify(token)?;
         if let Some(caller) = &caller {
             // At most one write a minute per client.
-            conn.execute(
+            self.conn().execute(
                 &format!(
                     "UPDATE clients SET last_used_at = {NOW} WHERE id = ?1 AND
                      (last_used_at IS NULL OR

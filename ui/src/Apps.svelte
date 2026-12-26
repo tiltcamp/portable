@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, message, type Client } from "./lib/api.svelte";
+  import { api, message, type App, type Client, type Connected } from "./lib/api.svelte";
   import { ago, exact } from "./lib/format";
   import Confirm from "./Confirm.svelte";
   import Copy from "./Copy.svelte";
@@ -7,7 +7,12 @@
   const PRESETS = ["Claude Code", "Claude Desktop", "Codex", "Other"] as const;
   const url = `${location.origin.replace("localhost", "127.0.0.1")}/mcp`;
 
+  const INSTRUCTION = "At the start of each conversation, call Portable's memory_open. Save anything worth remembering.";
+
   let clients = $state.raw<Client[] | null>(null);
+  let apps = $state.raw<App[]>([]);
+  let connecting = $state("");
+  let connected = $state.raw<Connected | null>(null);
   let error = $state("");
   let preset = $state<(typeof PRESETS)[number]>("Claude Code");
   let name = $state("");
@@ -17,13 +22,18 @@
   let revoking = $state.raw<Client | null>(null);
 
   const active = $derived(clients?.filter((c) => !c.revoked_at) ?? []);
+  const ready = $derived(apps.filter((a) => a.found && !a.client_id));
 
+  // So that checking again doesn't wipe away why something else failed.
+  let loadFailed = false;
   async function load() {
     try {
-      clients = await api.clients();
-      error = "";
+      [clients, apps] = await Promise.all([api.clients(), api.apps()]);
+      if (loadFailed) error = "";
+      loadFailed = false;
     } catch (e) {
       error = message(e);
+      loadFailed = true;
     }
   }
   $effect(() => {
@@ -31,6 +41,26 @@
     const timer = setInterval(load, 5000);
     return () => clearInterval(timer);
   });
+
+  async function connect(app: App) {
+    connecting = app.app;
+    connected = null;
+    error = "";
+    try {
+      connected = await api.connect(app.app);
+      await load();
+    } catch (e) {
+      error = message(e);
+    }
+    connecting = "";
+  }
+
+  async function disconnect(client: Client) {
+    const app = apps.find((a) => a.client_id === client.id);
+    await (app ? api.disconnect(app.app) : api.revokeClient(client.id));
+    connected = null;
+    await load();
+  }
 
   /** Claude Desktop can't use a local address, so it launches Portable instead. */
   const desktopConfig = (program: string, token: string) =>
@@ -43,6 +73,7 @@
   async function add(event: Event) {
     event.preventDefault();
     busy = true;
+    error = "";
     try {
       const program = await api.program();
       const client = await api.addClient(preset === "Other" ? name : preset, readOnly);
@@ -61,6 +92,33 @@
   <p class="muted">Each app gets its own key, so you can disconnect one without affecting the rest.</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
+  {#if connected}
+    <section class="notice" role="status">
+      <p><strong>{connected.name} is connected.</strong> {connected.next}</p>
+      {#if !connected.instructed}
+        <p>To have it use your memory without being asked, add this to its personal instructions:</p>
+        <Copy text={INSTRUCTION} />
+      {/if}
+    </section>
+  {/if}
+
+  {#if ready.length}
+    <section>
+      <h2>On this computer</h2>
+      <ul class="flush">
+        {#each ready as a (a.app)}
+          <li>
+            <strong>{a.name}</strong>
+            <button class="primary" aria-label="Connect {a.name}" disabled={!!connecting} onclick={() => connect(a)}>
+              {connecting === a.app ? "Connecting…" : "Connect"}
+            </button>
+          </li>
+        {/each}
+      </ul>
+      <p class="small muted">This adds Portable to the app's settings and, where it can, a line to its instructions. Disconnecting takes both out again.</p>
+    </section>
+  {/if}
+
   {#if active.length}
     <ul>
       {#each active as c (c.id)}
@@ -76,7 +134,7 @@
         </li>
       {/each}
     </ul>
-  {:else if clients}
+  {:else if clients && !ready.length}
     <p class="none muted">No apps connected yet.</p>
   {/if}
 
@@ -102,13 +160,14 @@
         <Copy text={`Authorization: Bearer ${added.token}`} />
       {/if}
       <p>If the app doesn't use your memory on its own, add this to its personal instructions:</p>
-      <Copy text="At the start of each conversation, call Portable's memory_open. Save anything worth remembering." />
+      <Copy text={INSTRUCTION} />
       <p class="notice">The key is shown only once. Anyone who has it can use your memory from this computer.</p>
       <div><button onclick={() => (added = null)}>Done</button></div>
     </section>
   {:else}
     <section>
-      <h2>Connect an app</h2>
+      <h2>Connect by hand</h2>
+      <p class="small muted">For any other app that supports MCP, or to limit what an app can do.</p>
       <form onsubmit={add}>
         <div class="row" role="radiogroup" aria-label="App">
           {#each PRESETS as p (p)}
@@ -130,10 +189,7 @@
     title="Disconnect {revoking.name}?"
     detail="Its key stops working right away. Memories it saved stay."
     action="Disconnect"
-    run={async () => {
-      await api.revokeClient(revoking!.id);
-      await load();
-    }}
+    run={() => disconnect(revoking!)}
     close={() => (revoking = null)}
   />
 {/if}
@@ -144,6 +200,7 @@
   h2 { font-size: 16px; }
   ul { margin: 24px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
   li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  .flush { margin: 0; }
   .none { margin-top: 24px; }
   section, form { display: grid; gap: 14px; }
   section { margin-top: 36px; }

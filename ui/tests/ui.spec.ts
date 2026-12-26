@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "./server";
 
 test("needs a fresh link to get in", async ({ page, portable, browser }) => {
@@ -153,6 +155,22 @@ test("connect and disconnect an app", async ({ page, portable, request }) => {
   await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
   await expect(page.getByText("No apps connected yet.")).toBeVisible();
   expect((await open()).status()).toBe(401);
+});
+
+test("connect an app in one click", async ({ page, portable }) => {
+  const folder = join(portable.home, "user", ".codex");
+  mkdirSync(folder, { recursive: true });
+  const settings = () => readFileSync(join(folder, "config.toml"), "utf8");
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: "Connected apps" }).click();
+  await page.getByRole("button", { name: "Connect Codex", exact: true }).click();
+  await expect(page.getByText("Codex is connected.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connect Codex", exact: true })).toBeHidden();
+  expect(settings()).toContain("[mcp_servers.portable]");
+  await page.getByRole("button", { name: "Disconnect Codex" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.getByRole("button", { name: "Connect Codex", exact: true })).toBeVisible();
+  expect(settings()).not.toContain("portable");
 });
 
 test("Claude Desktop gets settings that work", async ({ page, portable }) => {

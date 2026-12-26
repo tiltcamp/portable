@@ -1,6 +1,8 @@
 //! The command line: a client of the server's HTTP API.
 
-use crate::{connect, runtime, runtime::Runtime, server, service, service::Service, vault, web};
+use crate::{
+    connect, runtime, runtime::Runtime, server, service, service::Service, setup, vault, web,
+};
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
@@ -67,7 +69,10 @@ enum Command {
     /// Read and change memories
     #[command(subcommand)]
     Memory(Memory),
-    /// Manage the AI apps that can connect
+    /// Set up the AI apps on this computer to use Portable
+    #[command(subcommand)]
+    App(App),
+    /// Manage access by hand, for any other app
     #[command(subcommand)]
     Client(Client),
 }
@@ -139,6 +144,21 @@ enum Memory {
         #[arg(long, required = true)]
         yes: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum App {
+    /// Show which apps are here and which are connected
+    List,
+    /// Give an app its own access and add Portable to its settings
+    Connect {
+        app: setup::App,
+        /// Allow reading but not changing memory
+        #[arg(long)]
+        read_only: bool,
+    },
+    /// End an app's access and take Portable out of its settings
+    Disconnect { app: setup::App },
 }
 
 #[derive(Subcommand)]
@@ -239,6 +259,7 @@ pub fn run() -> Result<()> {
         }
         Command::Connect => return connect::run(&home),
         Command::Memory(m) => m.into_request()?,
+        Command::App(a) => a.into_request(),
         Command::Client(c) => c.into_request(),
     };
     let api = Api::connect(Runtime::load(&home)?);
@@ -297,6 +318,18 @@ impl Memory {
                 ("memory/restore", json!({ "id": id, "revision": revision }))
             }
         })
+    }
+}
+
+impl App {
+    fn into_request(self) -> (&'static str, Value) {
+        match self {
+            App::List => ("app/list", json!({})),
+            App::Connect { app, read_only } => {
+                ("app/connect", json!({ "app": app, "read_only": read_only }))
+            }
+            App::Disconnect { app } => ("app/disconnect", json!({ "app": app })),
+        }
     }
 }
 
@@ -465,6 +498,30 @@ fn show(operation: &str, result: &Value, base: &str) {
         }
         "memory/delete" => println!("Deleted. Undo with `portable memory restore`."),
         "memory/erase" => println!("Erased."),
+        "app/list" => {
+            for a in items(result, "apps") {
+                let state = match (&a["client_id"], &a["found"]) {
+                    (Value::String(_), _) => "connected",
+                    (_, Value::Bool(true)) => "not connected",
+                    _ => "not found on this computer",
+                };
+                println!("{:16}{:16}{state}", text(a, "app"), text(a, "name"));
+            }
+        }
+        "app/connect" => {
+            println!(
+                "Connected {}. {}",
+                text(result, "name"),
+                text(result, "next")
+            );
+            if result["instructed"] == false {
+                println!(
+                    "Then add this to its personal instructions:\n\n  {}",
+                    setup::INSTRUCTION
+                );
+            }
+        }
+        "app/disconnect" => println!("Disconnected {}.", text(result, "name")),
         "client/list" => {
             for c in items(result, "clients") {
                 let state = if c["revoked_at"].is_null() {

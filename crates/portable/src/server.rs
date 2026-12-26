@@ -3,7 +3,7 @@
 use crate::{
     mcp, runtime,
     runtime::Runtime,
-    vault,
+    setup, vault,
     web::{self, Sessions},
 };
 use anyhow::{Context, Result};
@@ -49,6 +49,7 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> Re
     let router = Router::new()
         .route("/api/v1/status", get(status))
         .route("/api/v1/session/code", post(issue_code))
+        .route("/api/v1/app/{action}", post(connect_app))
         .route("/api/v1/{resource}/{action}", post(operation))
         .nest_service("/mcp", mcp::service(store, port))
         // Added last so it wraps every route, including unknown ones.
@@ -224,7 +225,29 @@ async fn operation(
     let Some(op) = ops::find(&format!("{resource}.{action}")) else {
         return failure(StatusCode::NOT_FOUND, "unknown operation");
     };
-    match run(app.store, op, caller, input).await {
+    respond(run(app.store, op, caller, input).await)
+}
+
+/// Setting up the AI apps on this computer. Not a core operation, because it
+/// changes their settings files rather than the database.
+async fn connect_app(
+    State(app): State<App>,
+    UrlPath(action): UrlPath<String>,
+    axum::Extension(caller): axum::Extension<Caller>,
+    Json(input): Json<Value>,
+) -> Response {
+    let work = move || {
+        caller.require(Scope::Admin)?;
+        setup::Setup::new(&app.store, &app.home, app.port)?.run(&action, input)
+    };
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => respond(result),
+        Err(panic) => std::panic::resume_unwind(panic.into_panic()),
+    }
+}
+
+fn respond(result: Result<Value, Error>) -> Response {
+    match result {
         Ok(value) => Json(value).into_response(),
         Err(e) => {
             let status = match e.code() {

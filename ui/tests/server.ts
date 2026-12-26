@@ -18,7 +18,7 @@ export interface Portable {
 export const test = base.extend<{ portable: Portable }>({
   portable: async ({}, use) => {
     const home = mkdtempSync(join(tmpdir(), "portable-ui-"));
-    const env = { ...process.env, PORTABLE_HOME: home, PORTABLE_PASSPHRASE: "test" };
+    const env = { ...process.env, PORTABLE_HOME: home, PORTABLE_PASSPHRASE: "test", PORTABLE_TEST_USER: join(home, "user") };
     const server = spawn(binary, ["serve", "--port", "0"], { env, stdio: ["ignore", "pipe", "inherit"] });
     await new Promise((resolve, reject) => {
       server.stdout.once("data", resolve);
