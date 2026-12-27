@@ -111,6 +111,28 @@ fn a_busy_project_does_not_crowd_out_the_rest() {
 }
 
 #[test]
+fn short_memories_that_apply_everywhere_are_shown_whole() {
+    let m = Memory::new();
+    let add = |title: &str, body: &str, project: Option<&str>| {
+        m.agent(
+            "memory.create",
+            json!({ "title": title, "summary": "s", "body": body, "project": project }),
+        );
+    };
+    add("Short", "British spelling.", None);
+    add("Long", &"x".repeat(1000), None);
+    add("Project", "Port 5433.", Some("me/app"));
+    let index = m.agent("memory.open", json!({ "project": "me/app" }));
+    for entry in index["memories"].as_array().unwrap() {
+        let expected = match entry["title"].as_str().unwrap() {
+            "Short" => json!("British spelling."),
+            _ => json!(null),
+        };
+        assert_eq!(entry["body"], expected, "{entry}");
+    }
+}
+
+#[test]
 fn ordinary_questions_find_the_right_memory() {
     let m = Memory::new();
     m.add(

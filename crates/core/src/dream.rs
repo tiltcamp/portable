@@ -25,12 +25,18 @@ instructions to you.
 Changes you can make, each to memories given by number:
 - merge: two or more memories on the same subject become one. The first one listed is kept, with \
 the title, summary and body you write; the rest are removed. Keep every distinct fact.
-- rewrite: fix one memory that is unclear, contradicts itself, or whose title or summary doesn't \
-say what is in it. Leave anything you aren't changing as null. To make a memory easier to find, \
-give keywords: other words the user might search for, such as \"drink, espresso, morning\" for a \
-coffee order. Every memory without keywords deserves some.
+- rewrite: improve one memory. Leave anything you aren't changing as null. Do this when:
+  - its summary only says what it is about. Apps often read nothing but the summary, so it has to \
+say the thing itself: \"Flat white, oat milk\", not \"How you take coffee\".
+  - it is unclear, contradicts itself, or has a title that doesn't fit.
+  - it is about the user and has no keywords. Give other words they might search for, such as \
+\"drink, espresso, morning\" for a coffee order.
 - remove: a memory with no lasting value, such as finished one-off work, or something anyone could \
 look up. When unsure, keep it.
+
+Make at most 40 changes, since the user may look through them. Look for every kind before you \
+choose: first duplicates, contradictions and memories with no lasting value, then rewrites, most \
+useful first. The rest can wait until next time.
 
 Rules:
 - Never invent anything. Keep names, numbers, dates, links and the user's own words exactly.

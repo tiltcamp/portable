@@ -114,6 +114,7 @@ mise run dev:cli ...    # run a `portable` command against it
 mise run check          # lint and test; run before committing
 mise run app:lint       # check the desktop app's code
 mise run app            # build the desktop app and its installer
+mise run evals          # see how well real AI apps use memory; uses your own plans
 mise run test:keychain  # uses the real OS keychain
 mise run test:service   # installs and removes a real background service
 ```

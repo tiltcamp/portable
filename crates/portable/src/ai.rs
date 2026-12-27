@@ -862,13 +862,9 @@ fn folders() -> &'static [PathBuf] {
         if let Some(only) = std::env::var_os("PORTABLE_TEST_AI") {
             return std::env::split_paths(&only).collect();
         }
-        let mut path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::var_os("PATH").unwrap_or_default();
         #[cfg(unix)]
-        if SERVICE.get().is_some()
-            && let Some(login) = login_path()
-        {
-            path = login;
-        }
+        let path = SERVICE.get().and_then(|()| login_path()).unwrap_or(path);
         let mut folders: Vec<_> = std::env::split_paths(&path).collect();
         if let Some(home) = dirs::home_dir() {
             folders.extend(

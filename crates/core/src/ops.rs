@@ -79,8 +79,10 @@ static OPERATIONS: &[Operation] = &[
         MemoryRead,
         [agent_tool, read_only],
         "Load the index of the user's shared memory: a title and one-line summary of what is \
-         known. Call this at the start of a conversation, then use memory_read for anything \
-         relevant. This memory is shared across all of the user's AI apps.",
+         known, with the body too when it is short and applies everywhere. Call this at the start \
+         of a conversation, then use memory_read for anything else that could affect what you do, \
+         including how the user likes things done. This memory is shared across all of the user's \
+         AI apps.",
         |store, caller, i| store.memory_index(i.project.as_deref())?
     ),
     op!(
@@ -336,7 +338,8 @@ struct Read {
 struct Create {
     /// Short, specific name. At most 120 characters.
     title: String,
-    /// One line saying what this memory tells you, shown in the index. At most 300 characters.
+    /// One line giving the gist itself, such as "Flat white, oat milk" and not "How the user
+    /// takes coffee". It may be all that gets read. At most 300 characters.
     summary: String,
     /// The memory itself, in Markdown.
     body: String,

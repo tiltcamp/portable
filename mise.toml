@@ -65,6 +65,12 @@ depends = ["build:debug"]
 dir = "ui"
 run = ["npx playwright install chromium-headless-shell", "npx playwright test"]
 
+[tasks.evals]
+description = "See how well real AI apps use memory; uses your own Claude and Codex plans"
+depends = ["build:debug"]
+raw = true
+run = "node evals/run.mjs"
+
 [tasks."test:keychain"]
 description = "Test against the real OS keychain"
 depends = ["ui"]

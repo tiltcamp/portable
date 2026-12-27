@@ -14,6 +14,9 @@ const MAX_KEYWORDS: usize = 300;
 const INDEX_ENTRIES: usize = 100;
 /// Roughly 4,000 tokens, since agents load the index into every conversation.
 const INDEX_CHARS: usize = 16_000;
+/// Memories that apply everywhere are shown whole in the index if they are no
+/// longer than this. Agents often act on the index alone.
+const INDEX_BODY: usize = 240;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Memory {
@@ -42,6 +45,9 @@ pub struct IndexEntry {
     pub project: Option<String>,
     pub title: String,
     pub summary: String,
+    /// Only in the index, and only for short memories that apply everywhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     pub pinned: bool,
     pub updated_at: String,
@@ -53,6 +59,9 @@ fn is_false(b: &bool) -> bool {
 
 #[derive(Debug, Serialize)]
 pub struct MemoryIndex {
+    /// Says there is more, for agents that would take this to be everything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub memories: Vec<IndexEntry>,
     /// Matching memories left out of `memories`; search still finds them.
     pub omitted: usize,
@@ -198,6 +207,7 @@ fn index_entry(r: &Row) -> rusqlite::Result<IndexEntry> {
         project: r.get(1)?,
         title: r.get(2)?,
         summary: r.get(3)?,
+        body: None,
         pinned: r.get(4)?,
         updated_at: r.get(5)?,
     })
@@ -402,15 +412,24 @@ impl Store {
         let candidates = conn
             .prepare(&format!(
                 "WITH ranked AS (
-                    SELECT {ENTRY}, (project IS NULL) = (?1 IS NULL) AS first,
+                    SELECT {ENTRY}, iif(project IS NULL AND length(body) <= ?3, body, NULL) AS short,
+                        (project IS NULL) = (?1 IS NULL) AS first,
                         row_number() OVER (
                             PARTITION BY pinned, project IS NULL ORDER BY updated_at DESC
                         ) AS turn
                     FROM memories WHERE {visible})
-                 SELECT {ENTRY} FROM ranked
+                 SELECT {ENTRY}, short FROM ranked
                  ORDER BY pinned DESC, iif(?1 IS NULL, NOT first, 0), turn, NOT first LIMIT ?2"
             ))?
-            .query_map(params![project, INDEX_ENTRIES as i64], index_entry)?
+            .query_map(
+                params![project, INDEX_ENTRIES as i64, INDEX_BODY as i64],
+                |r| {
+                    Ok(IndexEntry {
+                        body: r.get(6)?,
+                        ..index_entry(r)?
+                    })
+                },
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         // The extra is what an id, a date and punctuation take up.
         let mut left = INDEX_CHARS;
@@ -418,8 +437,12 @@ impl Store {
             .into_iter()
             .take_while(|m| {
                 let project = m.project.as_deref().unwrap_or_default();
-                let size =
-                    130 + m.title.chars().count() + m.summary.chars().count() + project.len();
+                let body = m.body.as_deref().unwrap_or_default();
+                let size = 130
+                    + [&m.title, &m.summary, project, body]
+                        .iter()
+                        .map(|s| s.chars().count())
+                        .sum::<usize>();
                 let fits = left.checked_sub(size);
                 left = fits.unwrap_or(0);
                 fits.is_some()
@@ -437,8 +460,16 @@ impl Store {
             )?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
+        let omitted = total as usize - memories.len();
         Ok(MemoryIndex {
-            omitted: total as usize - memories.len(),
+            note: (omitted > 0).then(|| {
+                format!(
+                    "{omitted} more memories are not listed here. Use memory_search before you \
+                     conclude that something isn't known, and when the user tells you something \
+                     that may change what is saved."
+                )
+            }),
+            omitted,
             memories,
             projects,
         })
