@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Action } from "../lib/action.svelte";
   import { api, type Account, type Ai, type Ais, type Choice, type Chosen } from "../lib/api.svelte";
+  import { ALL, memories } from "../lib/router.svelte";
   import Confirm from "../ui/Confirm.svelte";
   import Icon from "../ui/Icon.svelte";
   import SourceMark from "../ui/SourceMark.svelte";
@@ -69,7 +70,7 @@
 
 <section class="first">
   <h2>AI for Portable</h2>
-  <p class="muted">Dreaming needs an AI. Choose which Portable may use. What it's working on, such as your memories, is sent to the one it picks.</p>
+  <p class="muted"><a href={memories(ALL, "dreaming")}>Dreaming</a> needs an AI. Choose which Portable may use. What it's working on, such as your memories, is sent to the one it picks.</p>
   {#if action.error}<p class="error" role="alert">{action.error}</p>{/if}
 
   {#if chosen.length}

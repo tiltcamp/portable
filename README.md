@@ -155,4 +155,4 @@ Signing reads these secrets from the `release` environment:
 ## License
 
 [Apache 2.0](LICENSE). Contributions are accepted under the same license. It covers the code,
-not the Portable name or logo.
+not the Portable name or logo. Other logos belong to their owners, and only show which app is which.

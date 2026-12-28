@@ -2,11 +2,9 @@
 
 use anyhow::{Context, Result};
 use std::{
-    ffi::OsString,
     path::{Path, PathBuf},
     process::{Output, Stdio},
     sync::OnceLock,
-    time::Duration,
 };
 use tokio::{io::AsyncWriteExt, process::Command};
 
@@ -90,7 +88,7 @@ pub fn unattended() {
 
 /// The PATH the user's own shell sets up.
 #[cfg(unix)]
-fn login_path() -> Option<OsString> {
+fn login_path() -> Option<std::ffi::OsString> {
     let shell = std::env::var_os("SHELL")?;
     let mut child = std::process::Command::new(shell)
         .args(["-ilc", "env"])
@@ -107,7 +105,7 @@ fn login_path() -> Option<OsString> {
         let _ = send.send(text);
     });
     // Someone's shell may start something that never finishes.
-    let text = receive.recv_timeout(Duration::from_secs(10));
+    let text = receive.recv_timeout(std::time::Duration::from_secs(10));
     let _ = child.kill();
     let _ = child.wait();
     let text = String::from_utf8(text.ok()?).ok()?;

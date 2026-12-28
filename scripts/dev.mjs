@@ -86,11 +86,11 @@ if (JSON.parse(portable("--json", "memory", "open").stdout).memories.length === 
     ["Comments", "How the user likes code comments", "The user said, in every project: comments explain why, never what.", shop],
     ["Database", "Postgres details", "Postgres 17 on port 5433, because 5432 is taken by another project.", shop],
   ];
-  const { token } = JSON.parse(portable("--json", "app", "add", "Sample app").stdout);
-  for (const [title, summary, body, project] of samples)
+  const tokens = ["Claude Code", "Codex", "Cursor"].map((name) => JSON.parse(portable("--json", "app", "add", name).stdout).token);
+  for (const [i, [title, summary, body, project]] of samples.entries())
     await fetch(`${env.PORTABLE_DEV_SERVER}/api/v1/memory/create`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokens[i % tokens.length]}` },
       body: JSON.stringify({ title, summary, body, project }),
     });
 }

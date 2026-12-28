@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, message, type Entry, type Hit, type Listing } from "../lib/api.svelte";
+  import { api, message, type Dreaming, type Entry, type Hit, type Listing } from "../lib/api.svelte";
   import { drafts, unsaved } from "../lib/drafts.svelte";
   import { exact, projectName, when } from "../lib/format";
   import { ALL, memories, router, type Scope } from "../lib/router.svelte";
@@ -7,8 +7,9 @@
   import Menu from "../ui/Menu.svelte";
   import SourceMark from "../ui/SourceMark.svelte";
 
-  let { listing, error, scope, open, retry, more }: {
+  let { listing, dreaming, error, scope, open, retry, more }: {
     listing: Listing | null;
+    dreaming: Dreaming | null;
     error: string;
     scope: Scope;
     open: string | null;
@@ -186,6 +187,12 @@
       <p class="empty"><button onclick={more}>Show more</button></p>
     {/if}
   </div>
+
+  <a class="dreaming" href={memories(scope, "dreaming")} aria-current={open === "dreaming" ? "true" : undefined}>
+    <SourceMark name="Dreaming" />
+    <span class="text"><strong>Dreaming</strong><span class="summary">{dreaming?.running ? "Reading your memories…" : "Keeps your memories tidy"}</span></span>
+    {#if dreaming?.questions}<span class="questions">{dreaming.questions === 1 ? "1 question" : `${dreaming.questions} questions`}</span>{/if}
+  </a>
 </section>
 
 <style>
@@ -210,6 +217,11 @@
   li > a:hover { background: var(--hover); }
   li > a[aria-current] { background: var(--selected); }
   li > a:focus-visible { outline-offset: -2px; }
+  .dreaming { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
+  .dreaming:hover { background: var(--hover); }
+  .dreaming[aria-current] { background: var(--selected); }
+  .dreaming:focus-visible { outline-offset: -2px; }
+  .questions { margin-left: auto; padding: 0 8px; border-radius: 6px; background: var(--ask); color: var(--on-ask); font-size: 13px; line-height: 22px; font-weight: 600; }
   .text { display: grid; gap: 2px; }
   .title { display: flex; justify-content: space-between; gap: 10px; }
   .title strong, .summary { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }

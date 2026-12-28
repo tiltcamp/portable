@@ -266,7 +266,10 @@ test("works in a narrow window", async ({ page, portable }) => {
   expect(overflow).toBe(0);
   await page.getByRole("link", { name: "Back" }).click();
   await expect(page.getByLabel("Search all memories")).toBeVisible();
-  for (const name of ["Dreaming", "Apps", "Settings"]) {
+  await page.getByRole("link", { name: /^Dreaming/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Dreaming" })).toBeInViewport();
+  await page.getByRole("link", { name: "Back" }).click();
+  for (const name of ["Apps", "Settings"]) {
     await page.getByRole("link", { name }).click();
     await expect(page.getByRole("heading", { level: 1, name })).toBeInViewport();
   }
@@ -347,17 +350,17 @@ test("dream, answer a question, and undo", async ({ page, portable }) => {
   mkdirSync(folder);
   writeFileSync(join(folder, "claude"), `#!/bin/sh\necho '${JSON.stringify({ structured_output: plan })}'`, { mode: 0o700 });
 
-  await page.getByRole("link", { name: "Dreaming" }).click();
+  await page.getByRole("link", { name: /^Dreaming/ }).click();
   await page.getByRole("link", { name: "Choose an AI" }).click();
   await page.getByRole("button", { name: "Use Claude Code" }).click();
-  await page.getByRole("link", { name: "Dreaming" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Dreaming" }).click();
   await expect(page.getByText("with Claude Code")).toBeVisible();
   await page.getByLabel("Dream automatically").check();
   await page.getByRole("button", { name: "Dream now" }).click();
 
   await expect(page.getByText("Both were about <b>coffee</b>.")).toBeVisible();
   await expect(page.getByText("Made a memory easier to find")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Dreaming 1" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Dreaming.*1 question/ })).toBeVisible();
   await page.getByLabel("Your answer").fill("Oak Street");
   await page.getByRole("button", { name: "Answer" }).click();
   await expect(page.getByText("will be used the next time")).toBeVisible();

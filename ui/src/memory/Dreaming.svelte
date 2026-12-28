@@ -3,13 +3,13 @@
   import { api, type Ais, type Dream, type DreamItem, type Dreaming } from "../lib/api.svelte";
   import { focusOn } from "../lib/focus";
   import { ago, exact } from "../lib/format";
-  import { ALL, memories } from "../lib/router.svelte";
+  import { ALL, memories, type Scope } from "../lib/router.svelte";
   import Notice from "../ui/Notice.svelte";
   import Page from "../ui/Page.svelte";
   import Change from "./Change.svelte";
   import { outcome } from "./outcome";
 
-  let { status, changed }: { status: Dreaming | null; changed: () => Promise<void> } = $props();
+  let { status, scope, changed }: { status: Dreaming | null; scope: Scope; changed: () => Promise<void> } = $props();
 
   let ai = $state.raw<Ais | null>(null);
   let dreams = $state.raw<Dream[] | null>(null);
@@ -48,7 +48,7 @@
   }
 </script>
 
-<Page title="Dreaming" intro="While you're away, an AI can tidy your memories: join up duplicates, clear out clutter and make things easier to find. You can undo anything it does.">
+<Page title="Dreaming" back={memories(scope)} intro="While you're away, an AI can tidy your memories: join up duplicates, clear out clutter and make things easier to find. You can undo anything it does.">
   {#if action.error || (loading.error && !dreams)}
     <p class="error" role="alert">{action.error || loading.error}</p>
   {/if}

@@ -13,6 +13,7 @@
     back: '<path d="m15 18-6-6 6-6"/>',
     "arrow-up": '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
     "arrow-down": '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+    user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
   };
   export type IconName = keyof typeof ICONS;

@@ -5,7 +5,7 @@
   import { projectName } from "./lib/format";
   import { ALL, memories, router, type Area } from "./lib/router.svelte";
   import Apps from "./apps/Apps.svelte";
-  import DreamingPage from "./dreaming/Dreaming.svelte";
+  import DreamingPage from "./memory/Dreaming.svelte";
   import Home from "./memory/Home.svelte";
   import List from "./memory/List.svelte";
   import Reader from "./memory/Reader.svelte";
@@ -17,7 +17,6 @@
 
   const AREAS: { area: Area; name: string; icon: IconName; href: string }[] = [
     { area: "memory", name: "Memory", icon: "library", href: memories(ALL) },
-    { area: "dreaming", name: "Dreaming", icon: "moon", href: "#/dreaming" },
     { area: "apps", name: "Apps", icon: "blocks", href: "#/apps" },
     { area: "settings", name: "Settings", icon: "settings", href: "#/settings" },
   ];
@@ -91,9 +90,10 @@
 
   // An open memory names the page itself.
   $effect(() => {
-    if (route.open && route.open !== "new") return;
+    if (route.open && route.open !== "new" && route.open !== "dreaming") return;
     const name =
       route.area !== "memory" ? AREAS.find((a) => a.area === route.area)!.name
+      : route.open === "dreaming" ? "Dreaming"
       : route.open ? "New memory"
       : scope.kind === "project" ? projectName(scope.name)
       : scope.kind === "deleted" ? "Deleted" : "Memory";
@@ -117,7 +117,7 @@
         <a href={a.href} aria-current={a.area === route.area ? "page" : undefined}>
           <Icon name={a.icon} />
           <span>{a.name}</span>
-          {#if a.area === "dreaming" && questions}
+          {#if a.area === "memory" && questions}
             <span class="badge" title={questions === 1 ? "1 question for you" : `${questions} questions for you`}>{questions}</span>
           {/if}
         </a>
@@ -126,9 +126,11 @@
 
     {#if route.area === "memory" && !fresh}
       <div class={["memory", route.open && "open"]}>
-        <List {listing} {error} {scope} open={route.open} retry={refresh} more={() => (limit += PAGE)} />
+        <List {listing} {dreaming} {error} {scope} open={route.open} retry={refresh} more={() => (limit += PAGE)} />
         <main tabindex="-1">
-          {#if route.open}
+          {#if route.open === "dreaming"}
+            <DreamingPage status={dreaming} {scope} changed={refresh} />
+          {:else if route.open}
             {#key route.open}
               <Reader id={route.open} {scope} {listing} changed={refresh} />
             {/key}
@@ -139,8 +141,7 @@
       </div>
     {:else}
       <main tabindex="-1">
-        {#if route.area === "dreaming"}<DreamingPage status={dreaming} changed={refresh} />
-        {:else if route.area === "apps"}<Apps />
+        {#if route.area === "apps"}<Apps />
         {:else if route.area === "settings"}<Settings />
         {:else}<Welcome />{/if}
       </main>
