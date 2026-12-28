@@ -220,6 +220,18 @@ test("connect and disconnect an app", async ({ page, portable, request }) => {
   expect((await open()).status()).toBe(401);
 });
 
+test("an app connected by hand isn't offered again", async ({ page, portable }) => {
+  for (const app of [".claude", ".codex"]) mkdirSync(join(portable.home, "user", app), { recursive: true });
+  portable.cli("app", "add", "Codex");
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: "Apps" }).click();
+  await expect(page.getByRole("button", { name: "Connect Claude Code" })).toBeVisible();
+  await expect(page.getByText("Codex", { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Disconnect Codex" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.getByRole("button", { name: "Connect Codex", exact: true })).toBeVisible();
+});
+
 test("connect an app in one click", async ({ page, portable }) => {
   const folder = join(portable.home, "user", ".codex");
   mkdirSync(folder, { recursive: true });

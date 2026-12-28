@@ -165,6 +165,12 @@ impl<'a> Setup<'a> {
     }
 
     fn list(&self) -> Result<Value> {
+        let apps = self.portable.store.apps()?;
+        // One connected by hand can keep its key where we don't see it.
+        let listed = |kind: Kind| {
+            let mut names = apps.iter().map(|a| &a.name);
+            names.any(|name| name.eq_ignore_ascii_case(kind.name()))
+        };
         let mut kinds = HashMap::new();
         let mut found = Vec::new();
         for &kind in Kind::value_variants() {
@@ -172,7 +178,7 @@ impl<'a> Setup<'a> {
             let settings = Settings::load(kind, self.settings(kind)).ok();
             match settings.map_or(Ok(None), |s| self.id(&s))? {
                 Some(id) => drop(kinds.insert(id, kind)),
-                None if self.found(kind) => {
+                None if self.found(kind) && !listed(kind) => {
                     found.push(json!({ "kind": kind, "name": kind.name() }));
                 }
                 None => {}
@@ -189,7 +195,7 @@ impl<'a> Setup<'a> {
             kind: kinds.get(&app.id).copied(),
             app,
         };
-        let apps: Vec<_> = self.portable.store.apps()?.into_iter().map(entry).collect();
+        let apps: Vec<_> = apps.into_iter().map(entry).collect();
         Ok(json!({ "apps": apps, "found": found }))
     }
 
