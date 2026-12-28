@@ -1,0 +1,144 @@
+//! Results, for people. `--json` prints them as they are.
+
+use crate::apps::INSTRUCTION;
+use serde_json::Value;
+
+pub fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+    value[field].as_str().unwrap_or("-")
+}
+
+fn items<'a>(value: &'a Value, field: &str) -> &'a [Value] {
+    value[field]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+fn entry(m: &Value) {
+    let project = m["project"]
+        .as_str()
+        .map(|p| format!("  [{p}]"))
+        .unwrap_or_default();
+    println!(
+        "{}  {}{project}\n    {}",
+        text(m, "id"),
+        text(m, "title"),
+        text(m, "summary")
+    );
+}
+
+pub fn memory(m: &Value, _: &str) {
+    entry(m);
+    println!(
+        "    revision {}, by {} at {}\n\n{}",
+        text(m, "revision"),
+        text(m, "updated_by"),
+        text(m, "updated_at"),
+        text(m, "body")
+    );
+}
+
+pub fn index(result: &Value, _: &str) {
+    let memories = items(result, "memories");
+    memories.iter().for_each(entry);
+    match result["omitted"].as_u64() {
+        _ if memories.is_empty() => println!("Nothing remembered yet."),
+        Some(n) if n > 0 => println!("…and {n} more; use search to find them."),
+        _ => {}
+    }
+}
+
+pub fn results(result: &Value, _: &str) {
+    let found = items(result, "results");
+    found.iter().for_each(entry);
+    if found.is_empty() {
+        println!("No matches.");
+    }
+}
+
+pub fn history(result: &Value, _: &str) {
+    for r in items(result, "revisions") {
+        let deleted = if r["deleted"] == true {
+            "  (deleted)"
+        } else {
+            ""
+        };
+        println!(
+            "{}  {}  {}  {}{deleted}",
+            text(r, "revision"),
+            text(r, "created_at"),
+            text(r, "written_by"),
+            text(r, "title")
+        );
+    }
+}
+
+pub fn dreams(result: &Value, _: &str) {
+    for d in items(result, "dreams") {
+        println!("{}  {}", text(d, "created_at"), text(d, "ai"));
+        if let Some(e) = d["error"].as_str() {
+            println!("    didn't finish: {e}");
+        } else if items(d, "items").is_empty() {
+            println!("    nothing needed changing");
+        }
+        for i in items(d, "items") {
+            let titles: Vec<_> = items(i, "memories")
+                .iter()
+                .map(|m| text(m, "title"))
+                .collect();
+            let undone = if i["undone"] == true {
+                "  (undone)"
+            } else {
+                ""
+            };
+            println!(
+                "    {}  {}: {}{undone}\n        {}",
+                i["number"],
+                text(i, "kind"),
+                titles.join(", "),
+                text(i, "text")
+            );
+        }
+    }
+}
+
+pub fn apps(result: &Value, _: &str) {
+    for a in items(result, "apps") {
+        println!(
+            "{}  {}  last used: {}",
+            text(a, "id"),
+            text(a, "name"),
+            a["last_used_at"].as_str().unwrap_or("never")
+        );
+    }
+    for a in items(result, "found") {
+        println!(
+            "{} is here but not connected; run `portable app connect {}`",
+            text(a, "name"),
+            text(a, "kind")
+        );
+    }
+}
+
+pub fn connected(result: &Value, _: &str) {
+    println!(
+        "Connected {}. {}",
+        text(result, "name"),
+        text(result, "next")
+    );
+    if result["instructed"] == false {
+        println!("Then add this to its personal instructions:\n\n  {INSTRUCTION}");
+    }
+}
+
+pub fn added(result: &Value, base: &str) {
+    let token = text(result, "token");
+    println!(
+        "Added {}. This token is shown only once:\n\n  {token}\n\n\
+         Claude Code:\n  claude mcp add --scope user --transport http portable {base}/mcp \
+         --header \"Authorization: Bearer {token}\"\n\n\
+         Codex (needs PORTABLE_TOKEN set to the token wherever Codex runs):\n  \
+         codex mcp add portable --url {base}/mcp --bearer-token-env-var PORTABLE_TOKEN",
+        text(result, "name")
+    );
+}

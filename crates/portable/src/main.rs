@@ -1,14 +1,18 @@
+mod access;
 mod ai;
+mod apps;
 mod cli;
-mod connect;
-mod dreaming;
-mod mcp;
-mod runtime;
+mod dream;
+mod error;
+mod home;
+mod key;
+mod memory;
+mod operation;
+mod programs;
 mod server;
 mod service;
-mod setup;
-mod vault;
-mod web;
+mod store;
+mod text;
 
 fn main() -> std::process::ExitCode {
     match cli::run() {

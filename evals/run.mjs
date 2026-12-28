@@ -17,7 +17,7 @@ const root = join(import.meta.dirname, "..");
 const program = join(root, "target/debug", process.platform === "win32" ? "portable.exe" : "portable");
 const work = mkdtempSync(join(tmpdir(), "portable-eval-"));
 const AT_ONCE = 4;
-const INSTRUCTION = /const INSTRUCTION: &str = "([^;]*)";/.exec(readFileSync(join(root, "crates/portable/src/setup.rs"), "utf8"))[1].replace(/\\\n\s*/g, "");
+const INSTRUCTION = /const INSTRUCTION: &str = "([^;]*)";/.exec(readFileSync(join(root, "crates/portable/src/apps.rs"), "utf8"))[1].replace(/\\\n\s*/g, "");
 
 function run(command, args, { input = "", env = {}, cwd = work, timeout = 180_000 } = {}) {
   return new Promise((resolve) => {
@@ -117,7 +117,7 @@ const copy = () => {
 
 /** What is wrong, if anything. */
 async function attempt(app, scenario, portable) {
-  const { token } = await portable.call("client/create", { name: app });
+  const { token } = await portable.call("app/add", { name: app });
   const context = INSTRUCTION + (scenario.project ? `\nYou are working in the project ${scenario.project}.` : "");
   const before = new Map((await portable.memories()).map((m) => [m.id, m]));
   const reply = await APPS[app](portable, token, context, scenario.ask);
@@ -156,13 +156,13 @@ async function dream(provider) {
   const wrong = [];
   try {
     const before = await portable.memories();
-    await portable.call("ai/add", { provider });
-    await portable.call("dreaming/start");
+    await portable.call("ai/add", { id: provider });
+    await portable.call("dream/start");
     const limit = Date.now() + 180_000;
     do {
       if (Date.now() > limit) throw new Error("took over 3 minutes");
       await new Promise((r) => setTimeout(r, 1000));
-    } while ((await portable.call("dreaming/status")).running);
+    } while ((await portable.call("dream/status")).running);
     const [{ error, items }] = (await portable.call("dream/list")).dreams;
     if (error) throw new Error(error);
     const all = await portable.memories();
@@ -205,7 +205,7 @@ const topics = words.filter((w) => !(w in APPS));
 if (!apps.length) throw new Error("needs Claude Code or Codex");
 
 const original = await Portable.start("original");
-const { token } = await original.call("client/create", { name: "Various apps" });
+const { token } = await original.call("app/add", { name: "Various apps" });
 for (const [title, summary, body, project] of everything()) await original.call("memory/create", { title, summary, body, project }, token);
 await original.stop();
 console.log(`${everything().length} memories. Asking ${apps.join(" and ")}.\n`);

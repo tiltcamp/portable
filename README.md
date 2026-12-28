@@ -57,25 +57,28 @@ Settings shows which AI apps you have, your plan with each and how much of it is
 use Claude Code and Codex, which count towards your plan; Ollama and LM Studio, which stay on your
 computer; and services you have a key for. Allow several, and it uses the first available or the
 plan with the most left, and moves on if one fails. What it does by itself leaves the last 20% of
-your plans for you.
+your plans for you, and never uses an app that won't say what is left.
 
 ## How it fits together
 
-- `crates/core` is the engine: the encrypted store and `ops.rs`, where every operation is
-  defined once with its input, permission and description.
-- `crates/portable` is the binary. The web UI, MCP (`/mcp`), the HTTP API (`/api/v1`, unstable) and the
-  CLI are thin layers over those operations. To add a feature, add an operation.
+- `crates/portable` is the program. Everything it can do is an operation (`operation.rs`), defined
+  once with its input, permission and description by the feature it belongs to: `memory`, `dream`,
+  `apps` (the AI apps that use Portable) and `ai` (the AIs that Portable uses).
+- MCP (`/mcp`), the HTTP API (`/api/v1`, unstable) and the CLI are thin layers over those operations.
+  To add a feature, add a module and list its operations in `operation.rs`.
+- Features share the encrypted database (`store`), access control (`access.rs`) and a way to run
+  other programs (`programs.rs`).
 - `crates/desktop` is the desktop app (Tauri): a window around the same web UI. It bundles the
   `portable` program and drives it, so the background service is the same with or without it.
 - `ui` is the web UI (Svelte), embedded in the binary. It only talks to the HTTP API.
 
 Two parts are for when Portable itself needs an AI:
 
-- `crates/portable/src/ai.rs` picks one the user allows and asks it for JSON of a given shape. AI apps
+- `ai` picks one the user has chosen and asks it for JSON of a given shape. AI apps
   are run without a window; services and local models go through
   [genai](https://github.com/jeremychone/rust-genai). To support another, add an entry to a list
   there. An app must be able to run without tools and without saving the conversation.
-- `crates/core/src/dream.rs` decides what an AI is shown and what it may change. An AI only ever
+- `dream/plan.rs` decides what an AI is shown and what it may change. An AI only ever
   proposes changes. Portable refuses any that would drop exact details, overwrite something newer
   or change the user's own words.
 
@@ -89,6 +92,8 @@ memory requires the revision you read, so two agents can't silently overwrite ea
   `--passphrase-file`. A passphrase file is only as private as where you keep it.
 - The server listens on 127.0.0.1 only, needs a token for every request, and refuses
   other websites. Each app has its own token, which you can revoke.
+- On a computer you share, someone else with an account could use Portable's port while it isn't
+  running, and be sent an app's token.
 - This does not protect against malware running as you. Tokens you put in an app's config
   are only as private as that file.
 - `portable open` signs your browser in with a single-use link. Sessions end when the server

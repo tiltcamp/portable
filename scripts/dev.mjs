@@ -86,7 +86,7 @@ if (JSON.parse(portable("--json", "memory", "open").stdout).memories.length === 
     ["Comments", "How the user likes code comments", "The user said, in every project: comments explain why, never what.", shop],
     ["Database", "Postgres details", "Postgres 17 on port 5433, because 5432 is taken by another project.", shop],
   ];
-  const { token } = JSON.parse(portable("--json", "client", "add", "Sample app").stdout);
+  const { token } = JSON.parse(portable("--json", "app", "add", "Sample app").stdout);
   for (const [title, summary, body, project] of samples)
     await fetch(`${env.PORTABLE_DEV_SERVER}/api/v1/memory/create`, {
       method: "POST",
@@ -126,7 +126,7 @@ async function rebuild() {
   }
 }
 // `ui/dist` is for the desktop app; the browser gets UI edits from Vite directly.
-for (const folder of ["crates/core/src", "crates/portable/src", "ui/dist"]) {
+for (const folder of ["crates/portable/src", "ui/dist"]) {
   watch(join(root, folder), { recursive: true }, () => {
     clearTimeout(timer);
     timer = setTimeout(rebuild, 150);

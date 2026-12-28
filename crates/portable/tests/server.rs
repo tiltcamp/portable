@@ -20,7 +20,7 @@ fn command(home: &Path) -> Command {
         .env("PORTABLE_PASSPHRASE", "test passphrase")
         .env("PORTABLE_TEST_USER", home.join("user"))
         // The only place it looks for AI apps, so tests never run a real one.
-        .env("PORTABLE_TEST_AI", home.join("programs"));
+        .env("PORTABLE_TEST_PROGRAMS", home.join("programs"));
     c
 }
 
@@ -67,10 +67,8 @@ impl Server {
     }
 
     fn token(&self, name: &str, extra: &[&str]) -> String {
-        let client = self
-            .cli(&[&["client", "add", name], extra].concat())
-            .unwrap();
-        client["token"].as_str().unwrap().into()
+        let app = self.cli(&[&["app", "add", name], extra].concat()).unwrap();
+        app["token"].as_str().unwrap().into()
     }
 
     /// Raw HTTP, so tests control every header.
@@ -237,11 +235,11 @@ fn strangers_are_turned_away() {
         );
     }
     assert_eq!(s.post("/api/v1/memory/open", &[ok], &json!({})).0, 200);
-    let id = s.cli(&["client", "list"]).unwrap()["clients"][0]["id"]
+    let id = s.cli(&["app", "list"]).unwrap()["apps"][0]["id"]
         .as_str()
         .unwrap()
         .to_string();
-    s.cli(&["client", "revoke", &id]).unwrap();
+    s.cli(&["app", "disconnect", &id]).unwrap();
     assert_eq!(
         s.post("/api/v1/memory/open", &[ok], &json!({})).0,
         401,
@@ -286,7 +284,7 @@ fn agents_get_only_their_tools() {
     assert_eq!(denied["isError"], true);
     let auth = format!("Bearer {full}");
     let (status, _) = s.post(
-        "/api/v1/client/create",
+        "/api/v1/app/add",
         &[("Authorization", &auth)],
         &json!({ "name": "x" }),
     );
@@ -609,7 +607,7 @@ fn connecting_an_app_changes_only_our_entry() {
                 .as_array()
                 .unwrap()
                 .len(),
-            3
+            1
         );
         let auth = format!("Bearer {key}");
         let old = [("Authorization", auth.as_str())];
@@ -643,15 +641,13 @@ fn connecting_gives_up_rather_than_guess() {
     s.cli(&["app", "disconnect", "claude-code"]).unwrap();
     assert_eq!(std::fs::read_to_string(&claude).unwrap(), theirs);
 
-    let clients = s.cli(&["client", "list"]).unwrap();
-    for client in clients["clients"].as_array().unwrap() {
-        assert!(!client["revoked_at"].is_null(), "a key was left behind");
-    }
+    let left = s.cli(&["app", "list"]).unwrap()["apps"].clone();
+    assert_eq!(left, json!([]), "a key was left behind");
 
     // Agents can't rewire other apps.
     let auth = format!("Bearer {}", s.token("Agent", &[]));
     let headers = [("Authorization", auth.as_str())];
-    let request = json!({ "app": "codex" });
+    let request = json!({ "kind": "codex" });
     assert_eq!(s.post("/api/v1/app/connect", &headers, &request).0, 403);
 }
 
@@ -737,14 +733,25 @@ impl Server {
 
     /// Dreams, and returns the record of it.
     fn dream(&self) -> Value {
-        self.owner("dreaming/start", json!({})).unwrap();
+        self.owner("dream/start", json!({})).unwrap();
         for _ in 0..200 {
-            if self.owner("dreaming/status", json!({})).unwrap()["running"] == false {
+            if self.owner("dream/status", json!({})).unwrap()["running"] == false {
                 return self.owner("dream/list", json!({})).unwrap()["dreams"][0].clone();
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         panic!("it never finished");
+    }
+
+    /// Puts a stand-in for an AI app where Portable looks for them.
+    #[cfg(unix)]
+    fn install(&self, name: &str, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = self.home.path().join("programs");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     fn coffee(&self) {
@@ -798,21 +805,19 @@ fn service(answer: Value) -> (String, std::sync::mpsc::Receiver<String>) {
 fn dreams_with_a_service() {
     let s = Server::start();
     s.coffee();
+    assert!(s.owner("dream/start", json!({})).is_err(), "nothing chosen");
     assert!(
-        s.owner("dreaming/start", json!({})).is_err(),
-        "nothing chosen"
-    );
-    assert!(
-        s.owner("dreaming/configure", json!({ "automatic": true }))
+        s.owner("dream/configure", json!({ "automatic": true }))
             .is_err()
     );
-    let away = json!({ "provider": "custom", "model": "m", "address": "http://example.com/v1" });
+    let away = json!({ "id": "custom", "model": "m", "address": "http://example.com/v1" });
     assert!(s.owner("ai/add", away).unwrap_err().contains("https"));
 
     let reply = json!({ "model": "m", "choices": [{ "index": 0, "finish_reason": "stop",
         "message": { "role": "assistant", "content": format!("Sure:\n```json\n{MERGE}\n```") } }] });
     let (address, sent) = service(reply);
-    let choice = |key: Option<&str>| json!({ "provider": "custom", "model": "m", "address": address, "key": key });
+    let choice =
+        |key: Option<&str>| json!({ "id": "custom", "model": "m", "address": address, "key": key });
     s.owner("ai/add", choice(Some("sk-secret"))).unwrap();
     // Choosing again without the key keeps it, and nothing shows it.
     s.owner("ai/add", choice(None)).unwrap();
@@ -837,11 +842,24 @@ fn dreams_with_a_service() {
 
     // The key isn't sent to a different address.
     let (elsewhere, sent) = service(json!({ "data": [] }));
-    let _ = s.owner(
-        "ai/models",
-        json!({ "provider": "custom", "address": elsewhere }),
-    );
+    let _ = s.owner("ai/models", json!({ "id": "custom", "address": elsewhere }));
     assert!(!sent.recv().unwrap().contains("sk-secret"));
+}
+
+#[test]
+fn nonsense_gets_a_proper_error() {
+    let s = Server::start();
+    let auth = format!("Bearer {}", s.token("A", &[]));
+    let headers = [("Authorization", auth.as_str())];
+    for (path, input, code) in [
+        ("memory/open", json!([1]), "invalid"),
+        ("memory/open", json!({ "nope": 1 }), "invalid"),
+        ("memory/nope", json!({}), "not_found"),
+    ] {
+        let (_, body) = s.post(&format!("/api/v1/{path}"), &headers, &input);
+        let body: Value = serde_json::from_str(&body).expect(&body);
+        assert_eq!(body["error"]["code"], code, "{path}");
+    }
 }
 
 #[test]
@@ -851,7 +869,7 @@ fn only_the_user_controls_dreaming() {
     for path in [
         "ai/list",
         "ai/add",
-        "dreaming/start",
+        "dream/start",
         "dream/list",
         "dream/undo",
     ] {
@@ -864,16 +882,8 @@ fn only_the_user_controls_dreaming() {
 #[cfg(unix)]
 #[test]
 fn dreams_with_an_app_on_this_computer() {
-    use std::os::unix::fs::PermissionsExt;
     let s = Server::start();
     s.coffee();
-    let folder = s.home.path().join("programs");
-    std::fs::create_dir(&folder).unwrap();
-    let install = |name: &str, script: &str| {
-        let path = folder.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{script}")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-    };
     let heard = s.home.path().join("heard");
     let log = format!(
         "[ $1 = app-server ] && exit 1\nprintf '%s ' \"$@\" > {0}\n/bin/cat >> {0}\n",
@@ -883,29 +893,27 @@ fn dreams_with_an_app_on_this_computer() {
 
     // Each reports trouble its own way.
     let failed = r#"{"is_error":true,"result":"Please run /login"}"#;
-    install("claude", &format!("{log}echo '{failed}'; exit 1"));
-    s.owner("ai/add", json!({ "provider": "claude-code" }))
-        .unwrap();
+    s.install("claude", &format!("{log}echo '{failed}'; exit 1"));
+    s.owner("ai/add", json!({ "id": "claude-code" })).unwrap();
     assert_eq!(s.dream()["error"], "Claude Code: Please run /login");
-    install("codex", &format!("{log}echo 'out of credit' >&2; exit 1"));
-    s.owner("ai/add", json!({ "provider": "codex" })).unwrap();
-    s.owner("ai/remove", json!({ "provider": "claude-code" }))
+    s.install("codex", &format!("{log}echo 'out of credit' >&2; exit 1"));
+    s.owner("ai/add", json!({ "id": "codex" })).unwrap();
+    s.owner("ai/remove", json!({ "id": "claude-code" }))
         .unwrap();
     assert_eq!(s.dream()["error"], "Codex: out of credit");
     let said = heard();
     let (arguments, input) = said.split_once("You are tidying").unwrap();
     assert!(input.contains("Oat milk") && !arguments.contains("Oat milk"));
 
-    install(
+    s.install(
         "claude",
         &format!("{log}echo '{{\"structured_output\":{MERGE}}}'"),
     );
-    s.owner("ai/add", json!({ "provider": "claude-code" }))
-        .unwrap();
+    s.owner("ai/add", json!({ "id": "claude-code" })).unwrap();
     // Codex still fails, so it moves on to the next.
     let dream = s.dream();
     assert_eq!(
-        (&dream["error"], &dream["thinker"]),
+        (&dream["error"], &dream["ai"]),
         (&Value::Null, &json!("Claude Code"))
     );
     assert_eq!(dream["items"].as_array().unwrap().len(), 1);
@@ -917,23 +925,15 @@ fn dreams_with_an_app_on_this_computer() {
 #[cfg(unix)]
 #[test]
 fn uses_the_plan_with_the_most_left() {
-    use std::os::unix::fs::PermissionsExt;
     let s = Server::start();
     s.coffee();
-    let folder = s.home.path().join("programs");
-    std::fs::create_dir(&folder).unwrap();
-    let install = |name: &str, script: &str| {
-        let path = folder.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{script}")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-    };
-    install(
+    s.install(
         "claude",
         r#"case "$1" in
         auth) echo '{"loggedIn":true,"subscriptionType":"pro","email":"me@example.com"}';;
         *) echo '{"result":"Current session: 85% used · resets 4pm (UTC)"}';; esac"#,
     );
-    install(
+    s.install(
         "codex",
         &format!(
             r#"if [ "$1" = exec ]; then echo '{MERGE}'; exit; fi
@@ -956,20 +956,38 @@ fn uses_the_plan_with_the_most_left() {
     );
     assert_eq!(accounts["codex"]["limits"][0]["name"], "Week");
 
-    for provider in ["claude-code", "codex"] {
-        s.owner("ai/add", json!({ "provider": provider })).unwrap();
+    for id in ["claude-code", "codex"] {
+        s.owner("ai/add", json!({ "id": id })).unwrap();
     }
     let order = |balance: bool, order: [&str; 2]| {
         s.owner("ai/arrange", json!({ "order": order, "balance": balance }))
             .unwrap();
-        s.owner("ai/list", json!({})).unwrap()["chosen"][0]["provider"].clone()
+        s.owner("ai/list", json!({})).unwrap()["chosen"][0]["id"].clone()
     };
     assert_eq!(order(false, ["codex", "claude-code"]), "codex");
     assert_eq!(order(true, ["claude-code", "codex"]), "claude-code");
     // The first has less left, so the second gets the work.
     let dream = s.dream();
     assert_eq!(
-        (&dream["error"], &dream["thinker"]),
+        (&dream["error"], &dream["ai"]),
         (&Value::Null, &json!("Codex"))
     );
+}
+
+/// If Codex can't say who is signed in, that isn't the same as nobody.
+#[cfg(unix)]
+#[test]
+fn an_app_that_will_not_say_is_still_worth_asking() {
+    let s = Server::start();
+    s.coffee();
+    s.install(
+        "codex",
+        &format!(
+            r#"if [ "$1" = exec ]; then echo '{MERGE}'; exit; fi
+        read hello; echo '{{"id":0,"result":{{}}}}'; read a; read b; read c
+        echo '{{"id":1,"error":{{"code":-32601}}}}'; echo '{{"id":2,"error":{{"code":-32601}}}}'"#
+        ),
+    );
+    s.owner("ai/add", json!({ "id": "codex" })).unwrap();
+    assert_eq!(s.dream()["error"], Value::Null);
 }
