@@ -521,13 +521,13 @@ async fn codex_account(home: &Path) -> Result<Account> {
         };
         match message["id"].as_u64() {
             Some(0) => {
-                for ask in [
+                let asks = [
                     json!({ "method": "initialized" }),
                     json!({ "id": 1, "method": "account/read", "params": {} }),
                     json!({ "id": 2, "method": "account/rateLimits/read", "params": {} }),
-                ] {
-                    stdin.write_all(format!("{ask}\n").as_bytes()).await?;
-                }
+                ];
+                let text: String = asks.iter().map(|a| format!("{a}\n")).collect();
+                stdin.write_all(text.as_bytes()).await?;
             }
             Some(1) => account = Some(message["result"]["account"].take()),
             Some(2) => limits = Some(message["result"]["rateLimits"].take()),
