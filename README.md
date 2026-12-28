@@ -18,8 +18,9 @@ mise run build
 ./target/release/portable open               # view memories and connect apps
 ```
 
-The Apps page sets up Claude Code, Claude Desktop and Codex with one click, as does
-`portable app connect`. Both edit those apps' own settings files, and disconnecting undoes it.
+“Connect all”, on the first page, sets up Claude Code, Claude Desktop and Codex. The Apps page and
+`portable app connect` can also do just one. This edits those apps' own settings files, and
+disconnecting undoes it.
 
 There is also a desktop app, with a window and a menu bar icon, that installs and upgrades the
 background service for you. `mise run app` builds it into `target/release/bundle`. Removing it on
@@ -88,7 +89,8 @@ itself leaves the last 20% of your plans for you, and never uses an app that won
 `tools` passes requests on to other MCP servers. It remembers what each offers, so listing tools
 never waits for one, connects when a tool is first used, shares that connection between apps, and
 closes it after half an hour without use. Tools are named `server__tool`. A call is never repeated,
-as it may already have done something.
+as it may already have done something. A server without a built-in logo is shown with the icon it or its
+website provides, fetched once when it connects and then kept.
 
 Two parts are for when Portable itself needs an AI:
 

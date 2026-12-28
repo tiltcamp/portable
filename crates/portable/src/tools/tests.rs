@@ -237,3 +237,60 @@ fn finds_servers_that_other_apps_use() {
     assert_eq!(found[0]["runs"], "npx files");
     assert!(found[1]["problem"].as_str().unwrap().contains("blank"));
 }
+
+#[test]
+fn looks_for_icons_only_where_it_should() {
+    let about = |value: Value| serde_json::from_value(value).unwrap();
+    let web = |url: &str| parse(url).unwrap().how;
+    let of = |url: &str, info: Value| icon::candidates(&web(url), Some(&about(info)));
+    let plain = json!({ "name": "x", "version": "1" });
+
+    let found = of("https://mcp.example.com/mcp?key=hunter2", plain.clone());
+    let expected = [
+        "https://mcp.example.com/favicon.ico",
+        "https://example.com/favicon.ico",
+    ];
+    assert_eq!(found, expected);
+    // Whoever has the rest of this name isn't who has the server.
+    let found = of("https://me.workers.dev/mcp", plain.clone());
+    assert_eq!(found, ["https://me.workers.dev/favicon.ico"]);
+    for private in [
+        "http://localhost:1/mcp",
+        "http://10.0.0.1/mcp",
+        "http://nas.local/mcp",
+    ] {
+        assert!(of(private, plain.clone()).is_empty(), "{private}");
+    }
+
+    let sent = json!({ "name": "x", "version": "1", "websiteUrl": "https://example.org/about", "icons": [
+        { "src": "https://a.example/dark.png", "theme": "dark", "sizes": ["64x64"] },
+        { "src": "https://a.example/16.png", "sizes": ["16x16"] },
+        { "src": "https://a.example/64.png", "sizes": ["64x64"] },
+        { "src": "https://192.168.1.1/admin.png" },
+        { "src": "file:///etc/passwd" }] });
+    let found = of("http://localhost:1/mcp", sent);
+    let expected = [
+        "https://a.example/64.png",
+        "https://a.example/16.png",
+        "https://example.org/favicon.ico",
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn icons_are_really_images() {
+    let svg = b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    let start = |bytes: &[u8]| icon::image(bytes).map(|i| i[..14].to_string());
+    assert_eq!(start(svg).as_deref(), Some("data:image/svg"));
+    assert_eq!(start(b"\x89PNG\r\n").as_deref(), Some("data:image/png"));
+    let mut huge = b"\x89PNG".to_vec();
+    huge.resize(200_000, 0);
+    for bad in [
+        &b"<!DOCTYPE html><html><svg/></html>"[..],
+        b"",
+        b"not found",
+        &huge,
+    ] {
+        assert_eq!(start(bad), None);
+    }
+}

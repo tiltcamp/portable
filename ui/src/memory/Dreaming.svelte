@@ -2,7 +2,7 @@
   import { Action } from "../lib/action.svelte";
   import { api, type Ais, type Dream, type DreamItem, type Dreaming } from "../lib/api.svelte";
   import { focusOn } from "../lib/focus";
-  import { ago, exact } from "../lib/format";
+  import { ago, exact, list } from "../lib/format";
   import { ALL, memories, type Scope } from "../lib/router.svelte";
   import Notice from "../ui/Notice.svelte";
   import Page from "../ui/Page.svelte";
@@ -19,7 +19,7 @@
 
   const running = $derived(status?.running ?? false);
   const questions = $derived(dreams?.flatMap((d) => d.items.filter((i) => i.open)) ?? []);
-  const names = $derived(new Intl.ListFormat(undefined, { type: "disjunction" }).format(ai?.chosen.map((c) => c.name) ?? []));
+  const names = $derived(list(ai?.chosen.map((c) => c.name) ?? [], "disjunction"));
 
   const load = () => loading.run(async () => void ([ai, dreams] = await Promise.all([api.ais(), api.dreams()])));
   // Again whenever one ends, however it was started.

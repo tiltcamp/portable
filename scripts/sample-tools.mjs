@@ -11,8 +11,9 @@ const tools = [
   { name: "tides", description: "When the tide is high and low at a place on the coast.", inputSchema: text, annotations: { readOnlyHint: true } },
   { name: "set_alert", title: "Set an alert", description: "Tell the user when a kind of weather is on its way.", inputSchema: text },
 ];
+const icon = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#f5a623"/></svg>')}`;
 const answers = {
-  initialize: ({ protocolVersion }) => ({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "sample", version: "1" } }),
+  initialize: ({ protocolVersion }) => ({ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "sample", version: "1", icons: [{ src: icon, mimeType: "image/svg+xml", sizes: ["any"] }] } }),
   "tools/list": () => ({ tools }),
   "tools/call": ({ name, arguments: input }) => ({ content: [{ type: "text", text: `${name} for ${input?.place}: light rain, ${process.env.WEATHER_KEY ? "with" : "without"} a key` }] }),
   ping: () => ({}),

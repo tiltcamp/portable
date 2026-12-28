@@ -4,6 +4,7 @@
 
 mod connection;
 mod how;
+mod icon;
 mod sign_in;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use crate::{
 };
 use connection::Failure;
 use how::{How, Pasted};
+use icon::Icons;
 use rmcp::{
     ErrorData,
     model::{CallToolRequestParams, CallToolResult, ContentBlock, Tool},
@@ -290,6 +292,14 @@ pub static OPERATIONS: &[Operation] = &[
         async |p, i| refresh(&p, &i.server).await?
     ),
     op!(
+        "tool.icon",
+        One,
+        Admin,
+        [read_only],
+        "Get the picture a server goes by, if it has one.",
+        async |p, i| json!({ "image": Icons::load(&p.store)?.image(&i.server) })
+    ),
+    op!(
         "tool.remove",
         One,
         Admin,
@@ -356,7 +366,13 @@ fn list(p: &Portable) -> Result<Value> {
             "problem": how.err().map(|e| e.to_string()),
         }));
     }
-    let servers: Vec<_> = servers.iter().map(Server::to_json).collect();
+    let icons = Icons::load(&p.store)?;
+    let shown = |s: &Server| {
+        let mut shown = s.to_json();
+        shown["icon"] = json!(icons.version(&s.id));
+        shown
+    };
+    let servers: Vec<_> = servers.iter().map(shown).collect();
     Ok(json!({ "servers": servers, "found": found }))
 }
 
@@ -417,6 +433,7 @@ async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
         }
         Err(e) => return Err(Error::Failed(e.to_string())),
     };
+    let server_how = how.clone();
     let server = Server {
         id: id.clone(),
         name,
@@ -440,6 +457,8 @@ async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
         Ok(())
     })?;
     if let Some(connection) = connection {
+        let info = connection.peer().peer_info();
+        icon::look(&p.store, &id, &server_how, info);
         p.tools.keep(&id, connection).await;
     }
     if let Some(attempt) = attempt {
@@ -488,7 +507,10 @@ async fn switch(p: &Portable, input: Switch) -> Result<Value> {
 async fn refresh(p: &Portable, id: &str) -> Result<Value> {
     let how = Servers::load(&p.store)?.get(id)?.how.clone();
     p.tools.stop(id).await;
+    let looked = Icons::load(&p.store)?.looked(id);
     match p.tools.get(p, id, &how).await {
+        // Otherwise that has just begun.
+        Ok(c) if looked => icon::look(&p.store, id, &how, c.peer().peer_info()),
         // Which shows in what comes back.
         Ok(_) | Err(Failure::SignedOut(_)) => {}
         Err(e) => return Err(Error::Failed(e.to_string())),
@@ -502,6 +524,7 @@ async fn remove(p: &Portable, id: &str) -> Result<Value> {
         servers.0.retain(|s| s.id != id);
         Ok(())
     })?;
+    icon::forget(&p.store, id)?;
     p.tools.stop(id).await;
     Ok(json!({ "removed": id }))
 }

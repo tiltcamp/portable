@@ -236,6 +236,25 @@ test("connect an app in one click", async ({ page, portable }) => {
   expect(settings()).not.toContain("portable");
 });
 
+test("connect every app at once, from the start", async ({ page, portable }) => {
+  const user = join(portable.home, "user");
+  for (const app of [".claude", ".codex"]) mkdirSync(join(user, app), { recursive: true });
+  // Settings that Portable can't make sense of are left as they are.
+  writeFileSync(join(user, ".claude.json"), "{ oops");
+  await page.goto(portable.link());
+  await page.getByRole("button", { name: "Connect all" }).click();
+  await expect(page.getByText("Codex is connected.")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Claude Code couldn't be connected.");
+  expect(readFileSync(join(user, ".codex/config.toml"), "utf8")).toContain("[mcp_servers.portable]");
+  expect(readFileSync(join(user, ".claude.json"), "utf8")).toBe("{ oops");
+
+  writeFileSync(join(user, ".claude.json"), "{}");
+  await page.getByRole("button", { name: "Connect Claude Code" }).click();
+  await expect(page.getByText("Claude Code is connected.")).toBeVisible();
+  await expect(page.getByRole("alert")).toBeHidden();
+  await expect(page.getByRole("button", { name: /^Connect/ })).toHaveCount(0);
+});
+
 test("Claude Desktop gets settings that work", async ({ page, portable }) => {
   await page.goto(portable.link());
   await page.getByRole("link", { name: "Apps" }).click();
@@ -439,6 +458,10 @@ test("add a tool server, switch things off, and remove it", async ({ page, porta
   await page.getByLabel("Name").fill("Weather");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByText("Weather is ready, with 3 tools.")).toBeVisible();
+  // The one it sent, kept by Portable.
+  const picture = page.locator(".server img");
+  await expect(picture).toHaveAttribute("src", /^data:image\/svg/, { timeout: 8_000 });
+  await expect.poll(() => picture.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   expect(await offered()).toEqual(["weather__forecast", "weather__tides", "weather__set_alert"]);
   const answer = await mcp("tools/call", { name: "weather__forecast", arguments: { place: "Leith" } });
   expect(answer.content[0].text).toBe("forecast for Leith: light rain, with a key");

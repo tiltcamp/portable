@@ -2,7 +2,9 @@
 //! every app, then dropped once nobody has used it for a while.
 
 use super::{
-    How, note, note_signed_out,
+    How,
+    icon::{self, Icons},
+    note, note_signed_out,
     sign_in::{self, Attempts},
 };
 use crate::{operation::Portable, programs, store::Store};
@@ -89,6 +91,9 @@ impl Running {
         }
         .map_err(|e| e.to_string())?;
         let connection = Arc::new(opened?.0);
+        if Icons::load(&p.store).is_ok_and(|icons| !icons.looked(id)) {
+            icon::look(&p.store, id, how, connection.peer().peer_info());
+        }
         *slot = Some(connection.clone());
         Ok(connection)
     }

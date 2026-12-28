@@ -22,6 +22,13 @@
       }
     });
 
+  const version = $derived(server.icon);
+  let picture = $state.raw<string | null>(null);
+  $effect(() => {
+    if (!version) picture = null;
+    else api.toolIcon(server.id).then((image) => (picture = image), () => {});
+  });
+
   const on = $derived(server.tools.filter((t) => t.on).length);
   const total = $derived(server.tools.length);
   const summary = $derived(
@@ -34,7 +41,7 @@
 
 <li class="server">
   <div class="head">
-    <SourceMark name={server.name} also={server.runs.split(" ").at(-1)} fallback="wrench" large />
+    <SourceMark name={server.name} also={server.runs.split(" ").at(-1)} image={picture} fallback="wrench" large />
     <button class="quiet name" aria-expanded={open} aria-controls={id} onclick={() => (open = !open)}>
       <span class="words">
         <strong>{server.name}</strong>

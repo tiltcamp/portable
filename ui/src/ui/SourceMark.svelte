@@ -51,10 +51,12 @@
   import Icon, { type IconName } from "./Icon.svelte";
 
   /** The logo of the app something came from. Always show the name nearby. */
-  let { name, also, large = false, fallback = "blocks" }: {
+  let { name, also, image, large = false, fallback = "blocks" }: {
     name: string;
     /** Something else to know it by, if the name says nothing. */
     also?: string | null;
+    /** Its own picture, for those without a logo here. A `data:` address. */
+    image?: string | null;
     large?: boolean;
     fallback?: IconName;
   } = $props();
@@ -69,12 +71,15 @@
   {:else if name === "Dreaming"}<Icon name="moon" />
   <!-- Only ever one of the files above; the name just picks which. -->
   {:else if svg}{@html svg}
+  {:else if image}<img src={image} alt="" />
   {:else}<Icon name={fallback} />{/if}
 </span>
 
 <style>
   .mark { display: inline-grid; flex: none; place-items: center; width: 22px; height: 22px; }
   .mark :global(svg) { width: 20px; height: 20px; }
+  /* Most are drawn to go on white. */
+  img { width: 20px; height: 20px; padding: 1px; border-radius: 5px; background: #fff; object-fit: contain; }
   .large { width: 32px; height: 32px; }
-  .large :global(svg) { width: 28px; height: 28px; }
+  .large :global(svg), .large img { width: 28px; height: 28px; }
 </style>

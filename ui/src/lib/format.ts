@@ -39,3 +39,7 @@ export function when(iso: string) {
 
 /** Forge projects read better without the host. */
 export const projectName = (name: string) => name.replace(/^(github|gitlab)\.com\//, "");
+
+/** "A, B, and C", as the person's language has it. */
+export const list = (names: string[], type: "conjunction" | "disjunction" = "conjunction") =>
+  new Intl.ListFormat(undefined, { type }).format(names);

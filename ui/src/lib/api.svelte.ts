@@ -75,6 +75,8 @@ export interface ToolServer {
   on: boolean;
   error: string | null;
   signed_out: boolean;
+  /** Changes when its picture does. Nothing if it has none. */
+  icon?: string | null;
   /** Where to, if it was just added and needs that. */
   sign_in_url?: string;
   tools: Tool[];
@@ -255,6 +257,7 @@ export const api = {
   signInTools: (server: string) => call<{ url: string }>("tool/sign_in", { server }).then((r) => r.url),
   switchTools: (server: string, on: boolean, tool?: string) => call("tool/switch", { server, on, tool }),
   refreshTools: (server: string) => call<ToolServer>("tool/refresh", { server }),
+  toolIcon: (server: string) => call<{ image: string | null }>("tool/icon", { server }).then((r) => r.image),
   removeTools: (server: string) => call("tool/remove", { server }),
   ais: () => call<Ais>("ai/list"),
   models: (choice: Choice) => call<{ models: string[] }>("ai/models", choice).then((r) => r.models),
