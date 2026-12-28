@@ -1,7 +1,7 @@
 //! The shape of the database, and how older ones are brought up to date.
 
 /// Goes up by one with each release that changes the shape.
-pub const VERSION: i64 = 4;
+pub const VERSION: i64 = 5;
 
 /// A new database. Older ones end up the same, by way of [`UPGRADES`].
 pub const SCHEMA: &str = "
@@ -104,6 +104,18 @@ CREATE TABLE dream_subjects (
     PRIMARY KEY (item, memory_id)
 ) STRICT;
 CREATE INDEX dream_subjects_by_memory ON dream_subjects(memory_id);
+
+-- Which app used which tool of another server.
+CREATE TABLE tool_uses (
+    id          TEXT PRIMARY KEY,
+    app         TEXT NOT NULL,
+    server      TEXT NOT NULL,
+    tool        TEXT NOT NULL,
+    error       TEXT,
+    finished_at TEXT,
+    created_at  TEXT NOT NULL
+) STRICT;
+CREATE INDEX tool_uses_by_time ON tool_uses(created_at);
 ";
 
 /// The first version that anyone kept memories in.
@@ -111,7 +123,7 @@ pub const OLDEST: i64 = 2;
 
 /// Each brings a database to the version it is listed with. Never edit one
 /// that has been released.
-pub const UPGRADES: &[(i64, &str)] = &[(3, TO_3), (4, TO_4)];
+pub const UPGRADES: &[(i64, &str)] = &[(3, TO_3), (4, TO_4), (5, TO_5)];
 
 const TO_3: &str = "
 CREATE TABLE numbered (
@@ -189,4 +201,17 @@ CREATE TABLE dream_subjects (
     PRIMARY KEY (item, memory_id)
 ) STRICT;
 CREATE INDEX dream_subjects_by_memory ON dream_subjects(memory_id);
+";
+
+const TO_5: &str = "
+CREATE TABLE tool_uses (
+    id          TEXT PRIMARY KEY,
+    app         TEXT NOT NULL,
+    server      TEXT NOT NULL,
+    tool        TEXT NOT NULL,
+    error       TEXT,
+    finished_at TEXT,
+    created_at  TEXT NOT NULL
+) STRICT;
+CREATE INDEX tool_uses_by_time ON tool_uses(created_at);
 ";

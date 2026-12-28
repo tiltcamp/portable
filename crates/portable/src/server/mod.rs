@@ -62,6 +62,7 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> an
     // Takes a while, so it is better done before anyone is waiting.
     tokio::spawn(programs::ready());
     let watching = tokio::spawn(dream::watch(portable.clone()));
+    tools::close_activity(&portable.store)?;
     let idling = tokio::spawn(tools::stop_unused(tools.clone()));
     let router = Router::new()
         .route("/api/v1/status", get(status))

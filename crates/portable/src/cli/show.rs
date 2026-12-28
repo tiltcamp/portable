@@ -127,6 +127,21 @@ pub fn tools(result: &Value, _: &str) {
     }
 }
 
+pub fn activity(result: &Value, _: &str) {
+    for u in items(result, "uses") {
+        println!(
+            "{}  {}  {} in {}",
+            text(u, "created_at"),
+            text(u, "app"),
+            text(u, "tool"),
+            text(u, "server")
+        );
+        if let Some(why) = u["error"].as_str() {
+            println!("    didn't work: {why}");
+        }
+    }
+}
+
 pub fn added_tools(server: &Value, _: &str) {
     println!(
         "Added {}, with {} tools. Apps see them in new conversations.",

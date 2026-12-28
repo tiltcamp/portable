@@ -477,6 +477,9 @@ test("add a tool server, switch things off, and remove it", async ({ page, porta
   expect(await offered()).toEqual(["weather__forecast", "weather__tides", "weather__set_alert"]);
   const answer = await mcp("tools/call", { name: "weather__forecast", arguments: { place: "Leith" } });
   expect(answer.content[0].text).toBe("forecast for Leith: light rain, with a key");
+  const activity = page.getByRole("region", { name: "Recent activity" });
+  await expect(activity.getByRole("listitem")).toContainText("Forecast in Weather", { timeout: 8_000 });
+  await expect(activity).not.toContainText("Leith");
 
   await page.getByRole("button", { name: /^Weather/ }).click();
   await page.getByRole("switch", { name: "Use Set an alert" }).uncheck();

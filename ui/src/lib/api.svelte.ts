@@ -81,6 +81,17 @@ export interface ToolServer {
   sign_in_url?: string;
   tools: Tool[];
 }
+/** One time that an app used a tool. */
+export interface ToolUse {
+  id: string;
+  app: string;
+  server: string;
+  tool: string;
+  error: string | null;
+  /** Nothing while it is still going. */
+  finished_at: string | null;
+  created_at: string;
+}
 /** One that another app is set up to use. */
 export interface FoundServer {
   app: string;
@@ -257,6 +268,7 @@ export const api = {
   signInTools: (server: string) => call<{ url: string }>("tool/sign_in", { server }).then((r) => r.url),
   switchTools: (server: string, on: boolean, tool?: string) => call("tool/switch", { server, on, tool }),
   refreshTools: (server: string) => call<ToolServer>("tool/refresh", { server }),
+  toolActivity: (limit: number) => call<{ uses: ToolUse[]; more: boolean }>("tool/activity", { limit }),
   toolIcon: (server: string) => call<{ image: string | null }>("tool/icon", { server }).then((r) => r.image),
   removeTools: (server: string) => call("tool/remove", { server }),
   ais: () => call<Ais>("ai/list"),

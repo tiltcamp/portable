@@ -209,6 +209,11 @@ enum Tool {
         #[arg(required = true)]
         what: Vec<String>,
     },
+    /// Show which app used which tool lately
+    Activity {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
     /// Forget a server, and any keys it was given
     Remove { server: String },
 }
@@ -481,6 +486,9 @@ impl Tool {
                     json!({ "what": what, "name": name, "keys": keys }),
                     show::added_tools,
                 )
+            }
+            Tool::Activity { limit } => {
+                request("tool/activity", json!({ "limit": limit }), show::activity)
             }
             Tool::Remove { server } => {
                 request("tool/remove", json!({ "server": server }), |_, _| {

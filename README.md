@@ -63,6 +63,9 @@ also finds servers already set up in Claude Code, Claude Desktop and Codex, and 
 If a server wants you to sign in, Portable gives you a link for that and keeps you signed in. Some, such
 as GitHub's, only let apps they have approved do this; give those an API key instead.
 
+The Tools page and `portable tool activity` show which app used which tool in the last 30 days, and
+whether it worked. Apart from error messages, what was sent or came back isn't kept.
+
 Apps see changes in new conversations. Servers that use the old SSE connection don't work.
 
 ### AIs that Portable may use

@@ -2,6 +2,7 @@
 //! Portable. A server is set up once, here, and its tools are offered next to
 //! Portable's own. What each offers is remembered, so listing never waits.
 
+mod activity;
 mod connection;
 mod how;
 mod icon;
@@ -9,6 +10,7 @@ mod sign_in;
 #[cfg(test)]
 mod tests;
 
+pub use activity::close as close_activity;
 pub use connection::{Running, stop_unused};
 pub use sign_in::{PATH as SIGNED_IN, finish as finish_sign_in};
 
@@ -207,30 +209,46 @@ pub async fn call(
     let servers = Servers::load(&p.store)?.0;
     let Some((server, tool)) = servers.iter().find_map(|s| {
         let tool = s.offered().find(|t| s.public(&t.name) == request.name)?;
-        Some((s, tool.name.clone()))
+        Some((s, tool))
     }) else {
         return Ok(None);
     };
-    let failed = |why: String| {
-        let text = format!("{}: {why}", server.name);
-        Ok(Some(CallToolResult::error(vec![ContentBlock::text(text)])))
-    };
-    let connection = match p.tools.get(p, &server.id, &server.how).await {
-        Ok(connection) => connection,
-        Err(why) => return failed(why.to_string()),
-    };
-    let mut passed_on = CallToolRequestParams::new(tool);
+    let going = activity::begin(&p.store, caller, server, tool)?;
+    let mut passed_on = CallToolRequestParams::new(tool.name.clone());
     passed_on.arguments = request.arguments;
-    match connection.peer().call_tool(passed_on).await {
-        Ok(result) => Ok(Some(result)),
-        // Trying again could do whatever it does twice.
-        Err(ServiceError::McpError(ErrorData { message, .. })) => failed(message.into()),
-        Err(e) if e.is_authorization_required() => {
-            note_signed_out(&p.store, &server.id)?;
-            p.tools.stop(&server.id).await;
-            failed(Failure::SignedOut(None).to_string())
+    match pass_on(p, server, passed_on).await {
+        Ok(result) => {
+            let failed = result.is_error == Some(true);
+            let said = result.content.iter().find_map(|c| c.as_text());
+            let why = said.map_or("it didn't say why", |t| &t.text);
+            going.finish(failed.then_some(why));
+            Ok(Some(result))
         }
-        Err(e) => failed(connection.explain(&e.to_string())),
+        Err(why) => {
+            going.finish(Some(&why));
+            let text = format!("{}: {why}", server.name);
+            Ok(Some(CallToolResult::error(vec![ContentBlock::text(text)])))
+        }
+    }
+}
+
+async fn pass_on(
+    p: &Portable,
+    server: &Server,
+    request: CallToolRequestParams,
+) -> std::result::Result<CallToolResult, String> {
+    let connection = p.tools.get(p, &server.id, &server.how).await;
+    let connection = connection.map_err(|e| e.to_string())?;
+    match connection.peer().call_tool(request).await {
+        Ok(result) => Ok(result),
+        // Trying again could do whatever it does twice.
+        Err(ServiceError::McpError(ErrorData { message, .. })) => Err(message.into()),
+        Err(e) if e.is_authorization_required() => {
+            note_signed_out(&p.store, &server.id).map_err(|e| e.to_string())?;
+            p.tools.stop(&server.id).await;
+            Err(Failure::SignedOut(None).to_string())
+        }
+        Err(e) => Err(connection.explain(&e.to_string())),
     }
 }
 
@@ -300,6 +318,17 @@ pub static OPERATIONS: &[Operation] = &[
         async |p, i| json!({ "image": Icons::load(&p.store)?.image(&i.server) })
     ),
     op!(
+        "tool.activity",
+        Latest,
+        Admin,
+        [read_only],
+        "List which app used which tool, and whether it worked, for the last 30 days.",
+        |p, caller, i| {
+            let (uses, more) = activity::latest(&p.store, i.limit.clamp(1, 1000))?;
+            json!({ "uses": uses, "more": more })
+        }
+    ),
+    op!(
         "tool.remove",
         One,
         Admin,
@@ -344,6 +373,17 @@ struct Switch {
 #[serde(deny_unknown_fields)]
 struct One {
     server: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Latest {
+    #[serde(default = "twenty")]
+    limit: usize,
+}
+
+fn twenty() -> usize {
+    20
 }
 
 fn list(p: &Portable) -> Result<Value> {

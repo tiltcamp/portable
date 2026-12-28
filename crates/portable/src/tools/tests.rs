@@ -294,3 +294,32 @@ fn icons_are_really_images() {
         assert_eq!(start(bad), None);
     }
 }
+
+#[test]
+fn a_use_is_on_record_however_it_ends() {
+    let t = Test::new();
+    let store = &t.portable.store;
+    let server = server("files", &["read"]);
+    let begin = || activity::begin(store, &agent("A"), &server, &server.tools[0]).unwrap();
+    let latest = || t.owner("tool.activity", json!({}))["uses"][0].clone();
+
+    let going = begin();
+    assert_eq!(latest()["finished_at"], Value::Null);
+    going.finish(None);
+    assert!(latest()["finished_at"].is_string() && latest()["error"].is_null());
+
+    // The app hung up.
+    drop(begin());
+    assert!(latest()["error"].as_str().unwrap().contains("stopped"));
+    // Portable was killed.
+    std::mem::forget(begin());
+    assert_eq!(latest()["error"], Value::Null);
+    activity::close(store).unwrap();
+    assert!(latest()["error"].as_str().unwrap().contains("stopped"));
+
+    let old = "UPDATE tool_uses SET created_at = '2020-01-01T00:00:00.000Z'";
+    store.conn().execute(old, []).unwrap();
+    begin().finish(None);
+    let uses = t.owner("tool.activity", json!({}))["uses"].clone();
+    assert_eq!(uses.as_array().unwrap().len(), 1);
+}

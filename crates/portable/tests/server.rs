@@ -1040,6 +1040,19 @@ fn passes_on_tools_from_other_servers() {
     let mistake = s.tool(&app, "notes__memory_read", json!({ "id": "nope" }));
     assert_eq!(mistake["isError"], true);
 
+    // On record, but for what was in it.
+    let activity = s.owner("tool/activity", json!({ "limit": 2 })).unwrap();
+    assert_eq!(activity["more"], true);
+    let uses = activity["uses"].as_array().unwrap();
+    assert!(uses[0]["error"].is_string(), "{activity}");
+    assert_eq!(uses[1]["error"], Value::Null);
+    assert_eq!(
+        (&uses[1]["app"], &uses[1]["server"]),
+        (&json!("App"), &json!("Web notes"))
+    );
+    assert!(uses.iter().all(|u| u["finished_at"].is_string()));
+    assert!(!activity.to_string().contains("oolong"));
+
     // Off means off, not just out of sight.
     let off = json!({ "server": "notes", "tool": "memory_create", "on": false });
     s.owner("tool/switch", off).unwrap();

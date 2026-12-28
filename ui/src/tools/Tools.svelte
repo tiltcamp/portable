@@ -7,6 +7,7 @@
   import Notice from "../ui/Notice.svelte";
   import Page from "../ui/Page.svelte";
   import SourceMark from "../ui/SourceMark.svelte";
+  import Activity from "./Activity.svelte";
   import AddServer from "./AddServer.svelte";
   import Server from "./Server.svelte";
   import Trouble from "./Trouble.svelte";
@@ -88,6 +89,8 @@
         <div><button class={{ primary: !servers.length && !usable.length }} onclick={() => ((adding = true), (added = null))}><Icon name="plus" /> Add a tool server</button></div>
       {/if}
     </section>
+
+    <Activity />
 
     {#if found.length}
       <section>
