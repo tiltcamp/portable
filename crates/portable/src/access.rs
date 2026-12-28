@@ -15,6 +15,8 @@ pub enum Scope {
     MemoryRead,
     #[serde(rename = "memory:write")]
     MemoryWrite,
+    #[serde(rename = "tools:use")]
+    Tools,
     #[serde(rename = "admin")]
     Admin,
 }
@@ -24,6 +26,7 @@ impl Scope {
         match self {
             Scope::MemoryRead => "memory:read",
             Scope::MemoryWrite => "memory:write",
+            Scope::Tools => "tools:use",
             Scope::Admin => "admin",
         }
     }
@@ -87,7 +90,8 @@ impl Store {
         let token = format!("ptbl_{}", secret()?);
         let mut scopes = vec![Scope::MemoryRead];
         if !read_only {
-            scopes.push(Scope::MemoryWrite);
+            // Nobody can say what other servers' tools might change.
+            scopes.extend([Scope::MemoryWrite, Scope::Tools]);
         }
         let id = new_id();
         self.conn().execute(

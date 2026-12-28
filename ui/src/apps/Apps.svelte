@@ -47,7 +47,7 @@
   }
 </script>
 
-<Page title="Apps" intro="These AI apps share your memories. Each has its own key, so you can disconnect one without affecting the rest.">
+<Page title="Apps" intro="These AI apps share your memories and tools. Each has its own key, so you can disconnect one without affecting the rest.">
   {#if action.error || (loading.error && !apps)}<p class="error" role="alert">{action.error || loading.error}</p>{/if}
 
   {#if connected}
@@ -99,7 +99,7 @@
       <AddApp added={load} close={() => ((adding = false), focusOn("main h1"))} />
     {:else}
       <div><button onclick={() => (adding = true)}><Icon name="plus" /> Connect another app</button></div>
-      <p class="small muted">Any app that supports MCP can use Portable. You can also limit one to reading.</p>
+      <p class="small muted">Any app that supports MCP can use Portable. You can also limit one to reading memories.</p>
     {/if}
   </section>
 </Page>

@@ -207,6 +207,8 @@ if (!apps.length) throw new Error("needs Claude Code or Codex");
 const original = await Portable.start("original");
 const { token } = await original.call("app/add", { name: "Various apps" });
 for (const [title, summary, body, project] of everything()) await original.call("memory/create", { title, summary, body, project }, token);
+const weather = { command: process.execPath, args: [join(import.meta.dirname, "../scripts/sample-tools.mjs")] };
+await original.call("tool/add", { what: JSON.stringify({ weather }) });
 await original.stop();
 console.log(`${everything().length} memories. Asking ${apps.join(" and ")}.\n`);
 

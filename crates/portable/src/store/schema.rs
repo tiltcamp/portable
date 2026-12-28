@@ -154,6 +154,8 @@ CREATE INDEX revisions_by_dream_item ON revisions(dream_item) WHERE dream_item I
 ALTER TABLE memories ADD COLUMN keywords TEXT NOT NULL DEFAULT '';
 ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE clients RENAME TO apps;
+UPDATE apps SET scopes = json_insert(scopes, '$[#]', 'tools:use')
+    WHERE scopes LIKE '%memory:write%';
 
 DROP TABLE memories_fts;
 CREATE VIRTUAL TABLE memories_fts USING fts5(

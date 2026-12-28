@@ -42,7 +42,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Kind::ClaudeCode => "Claude Code",
             Kind::ClaudeDesktop => "Claude Desktop",
@@ -99,7 +99,7 @@ pub static OPERATIONS: &[Operation] = &[
 #[serde(deny_unknown_fields)]
 struct Connect {
     kind: Kind,
-    /// Allow reading but not changing memory.
+    /// Allow only reading memory: no changes, and no other tools.
     #[serde(default)]
     read_only: bool,
 }
@@ -109,7 +109,7 @@ struct Connect {
 struct Add {
     /// Display name, e.g. "Cursor".
     name: String,
-    /// Allow reading but not changing memory.
+    /// Allow only reading memory: no changes, and no other tools.
     #[serde(default)]
     read_only: bool,
 }
@@ -119,6 +119,20 @@ struct Add {
 struct Disconnect {
     /// Its id, or its kind.
     app: String,
+}
+
+/// The tool servers these apps are set up to use themselves, by name.
+pub fn servers(portable: &Portable) -> Result<Vec<(Kind, String, Value)>> {
+    let setup = Setup::new(portable)?;
+    let mut servers = Vec::new();
+    for &kind in Kind::value_variants() {
+        // One we can't read has nothing to offer.
+        if let Ok(settings) = Settings::load(kind, setup.settings(kind)) {
+            let theirs = settings.servers().into_iter().filter(|(_, e)| !ours(e));
+            servers.extend(theirs.map(|(name, entry)| (kind, name, entry)));
+        }
+    }
+    Ok(servers)
 }
 
 struct Setup<'a> {
@@ -359,24 +373,19 @@ impl Settings {
         Ok(Self { path, format })
     }
 
-    fn entry(&self) -> Option<Value> {
-        match &self.format {
-            Format::Json(root) => root.get("mcpServers")?.get(NAME).cloned(),
-            Format::Toml(root) => {
-                let entry = root.get("mcp_servers")?.get(NAME)?.as_table_like()?;
-                let mut value = json!({});
-                for (key, item) in entry.iter() {
-                    if let Some(text) = item.as_str() {
-                        value[key] = json!(text);
-                    } else if let Some(table) = item.as_table_like() {
-                        for (name, item) in table.iter() {
-                            value[key][name] = json!(item.as_str());
-                        }
-                    }
-                }
-                Some(value)
-            }
+    fn servers(&self) -> Map<String, Value> {
+        let servers = match &self.format {
+            Format::Json(root) => root.get("mcpServers").cloned(),
+            Format::Toml(root) => root.get("mcp_servers").map(from_toml),
+        };
+        match servers {
+            Some(Value::Object(servers)) => servers,
+            _ => Map::new(),
         }
+    }
+
+    fn entry(&self) -> Option<Value> {
+        self.servers().remove(NAME)
     }
 
     /// Adds, replaces or removes our entry, and saves.
@@ -414,6 +423,26 @@ impl Settings {
         };
         // It holds a key now, so only this user may read it.
         replace(&self.path, &text, true)
+    }
+}
+
+fn from_toml(item: &Item) -> Value {
+    if let Some(table) = item.as_table_like() {
+        let fields = table.iter().map(|(k, v)| (k.into(), from_toml(v)));
+        return Value::Object(fields.collect());
+    }
+    let Some(value) = item.as_value() else {
+        return Value::Null;
+    };
+    if let Some(items) = value.as_array() {
+        let items = items.iter().map(|v| from_toml(&Item::Value(v.clone())));
+        return items.collect();
+    }
+    match value {
+        toml_edit::Value::String(s) => json!(s.value()),
+        toml_edit::Value::Integer(n) => json!(n.value()),
+        toml_edit::Value::Boolean(b) => json!(b.value()),
+        other => json!(other.to_string().trim()),
     }
 }
 

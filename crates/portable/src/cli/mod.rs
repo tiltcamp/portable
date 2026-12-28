@@ -16,6 +16,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
     process::Command as Process,
@@ -29,7 +30,7 @@ pub const DEFAULT_PORT: u16 = 7678;
 #[command(
     name = "portable",
     version,
-    about = "Your memory, shared by every AI app you use"
+    about = "Your memory and tools, shared by every AI app you use"
 )]
 struct Cli {
     /// Print the raw JSON result
@@ -90,6 +91,9 @@ enum Command {
     /// Tidy your memories with an AI you choose (set it up with `portable open`)
     #[command(subcommand)]
     Dream(Dream),
+    /// Give every connected app the tools of other MCP servers
+    #[command(subcommand)]
+    Tool(Tool),
     /// Choose which AI apps can use Portable
     #[command(subcommand)]
     App(App),
@@ -190,20 +194,40 @@ enum Dream {
 }
 
 #[derive(Subcommand)]
+enum Tool {
+    /// Show the servers, and any that other apps are set up to use
+    List,
+    /// Add a server: a web address, a command, or JSON settings
+    Add {
+        /// What to call it
+        #[arg(long)]
+        name: Option<String>,
+        /// An environment variable for a command, or a header for a web address
+        #[arg(long = "key", value_name = "NAME=VALUE")]
+        keys: Vec<String>,
+        /// Put `--` in front of a command that has options of its own
+        #[arg(required = true)]
+        what: Vec<String>,
+    },
+    /// Forget a server, and any keys it was given
+    Remove { server: String },
+}
+
+#[derive(Subcommand)]
 enum App {
     /// Show the apps with access, and others found on this computer
     List,
     /// Give an app on this computer access, and add Portable to its settings
     Connect {
         app: Kind,
-        /// Allow reading but not changing memory
+        /// Allow only reading memory: no changes, and no other tools
         #[arg(long)]
         read_only: bool,
     },
     /// Give any other app access, and print its token once
     Add {
         name: String,
-        /// Allow reading but not changing memory
+        /// Allow only reading memory: no changes, and no other tools
         #[arg(long)]
         read_only: bool,
     },
@@ -327,6 +351,7 @@ pub fn run() -> Result<()> {
         Command::Connect => return bridge::run(&home),
         Command::Memory(m) => m.into_request()?,
         Command::Dream(d) => d.into_request(),
+        Command::Tool(t) => t.into_request()?,
         Command::App(a) => a.into_request(),
     };
     let api = Api::connect(&home)?;
@@ -436,6 +461,33 @@ impl Dream {
                 println!("Undone.");
             }),
         }
+    }
+}
+
+impl Tool {
+    fn into_request(self) -> Result<Request> {
+        Ok(match self {
+            Tool::List => request("tool/list", json!({}), show::tools),
+            Tool::Add { name, keys, what } => {
+                let what = match &what[..] {
+                    [one] => one.clone(),
+                    [command, args @ ..] => json!({ "command": command, "args": args }).to_string(),
+                    [] => unreachable!("it is required"),
+                };
+                let keys: Option<BTreeMap<_, _>> = keys.iter().map(|k| k.split_once('=')).collect();
+                let keys = keys.context("write each key as NAME=VALUE")?;
+                request(
+                    "tool/add",
+                    json!({ "what": what, "name": name, "keys": keys }),
+                    show::added_tools,
+                )
+            }
+            Tool::Remove { server } => {
+                request("tool/remove", json!({ "server": server }), |_, _| {
+                    println!("Removed.");
+                })
+            }
+        })
     }
 }
 

@@ -991,3 +991,105 @@ fn an_app_that_will_not_say_is_still_worth_asking() {
     s.owner("ai/add", json!({ "id": "codex" })).unwrap();
     assert_eq!(s.dream()["error"], Value::Null);
 }
+
+/// Portable can stand in for any other tool server, reached either way.
+#[test]
+fn passes_on_tools_from_other_servers() {
+    let (s, other) = (Server::start(), Server::start());
+    let (key, app) = (other.token("Gateway", &[]), s.token("App", &[]));
+    let program = env!("CARGO_BIN_EXE_portable");
+    let home = other.home.path().to_str().unwrap();
+    let pasted = json!({ "command": program, "args": ["--home", home, "connect"],
+                         "env": { "PORTABLE_TOKEN": key } });
+    let added = s
+        .owner(
+            "tool/add",
+            json!({ "what": pasted.to_string(), "name": "Notes" }),
+        )
+        .unwrap();
+    assert_eq!(
+        (&added["id"], &added["error"]),
+        (&json!("notes"), &Value::Null)
+    );
+    s.owner(
+        "tool/add",
+        json!({ "what": format!("http://127.0.0.1:{}/mcp", other.port), "name": "Web notes",
+                "keys": { "Authorization": format!("Bearer {key}") } }),
+    )
+    .unwrap();
+
+    let list = || s.mcp(&app, "tools/list", json!({}))["result"]["tools"].clone();
+    let named = |name: &str| {
+        let all = list();
+        all.as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .cloned()
+    };
+    // Just as the server describes it, but for the name.
+    let mut passed_on = named("notes__memory_create").unwrap();
+    passed_on["name"] = json!("memory_create");
+    assert_eq!(Some(passed_on), named("memory_create"));
+
+    let tea = json!({ "title": "Tea", "summary": "How I take it", "body": "Oolong." });
+    let saved = s.tool(&app, "notes__memory_create", tea);
+    assert_eq!(
+        saved["structuredContent"]["updated_by"], "Gateway",
+        "{saved}"
+    );
+    let found = s.tool(
+        &app,
+        "web-notes__memory_search",
+        json!({ "query": "oolong" }),
+    );
+    assert_eq!(found["structuredContent"]["results"][0]["title"], "Tea");
+    let mistake = s.tool(&app, "notes__memory_read", json!({ "id": "nope" }));
+    assert_eq!(mistake["isError"], true);
+
+    // Off means off, not just out of sight.
+    let off = json!({ "server": "notes", "tool": "memory_create", "on": false });
+    s.owner("tool/switch", off).unwrap();
+    assert_eq!(named("notes__memory_create"), None);
+    let refused = s.mcp(
+        &app,
+        "tools/call",
+        json!({ "name": "notes__memory_create", "arguments": {} }),
+    );
+    assert!(refused["error"].is_object(), "{refused}");
+    let reader = s.token("Reader", &["--read-only"]);
+    let refused = s.tool(&reader, "notes__memory_open", json!({}));
+    assert_eq!(refused["structuredContent"]["error"]["code"], "forbidden");
+
+    // Keys stay in, and the server comes back by itself after a restart.
+    assert!(
+        !s.owner("tool/list", json!({}))
+            .unwrap()
+            .to_string()
+            .contains(&key)
+    );
+    drop(other);
+    let gone = s.tool(&app, "web-notes__memory_open", json!({}));
+    assert_eq!(gone["isError"], true, "{gone}");
+    s.owner("tool/remove", json!({ "server": "notes" }))
+        .unwrap();
+    assert_eq!(named("notes__memory_open"), None);
+}
+
+#[test]
+fn a_server_that_does_not_work_is_not_added() {
+    let s = Server::start();
+    let add = |what: String| s.owner("tool/add", json!({ "what": what })).unwrap_err();
+    assert!(add("npx -y thing".into()).contains("isn't installed"));
+    // It says why it stopped.
+    let program = env!("CARGO_BIN_EXE_portable");
+    let error = add(format!("{program} nonsense"));
+    assert!(error.contains("unrecognized subcommand"), "{error}");
+    let own = format!("http://127.0.0.1:{}/mcp", s.port);
+    assert!(add(own.clone()).contains("needs a key"));
+    let ourselves = json!({ "what": own, "keys": { "Authorization": format!("Bearer {}", s.token("A", &[])) } });
+    let error = s.owner("tool/add", ourselves).unwrap_err();
+    assert!(error.contains("Portable itself"), "{error}");
+    let list = s.owner("tool/list", json!({})).unwrap();
+    assert_eq!(list["servers"], json!([]));
+}

@@ -102,6 +102,39 @@ pub fn dreams(result: &Value, _: &str) {
     }
 }
 
+pub fn tools(result: &Value, _: &str) {
+    for s in items(result, "servers") {
+        let tools = items(s, "tools");
+        let on = tools.iter().filter(|t| t["on"] == true).count();
+        let state = if s["on"] == true { "" } else { "  (off)" };
+        println!(
+            "{}  {}  {on} of {} tools on{state}\n    {}",
+            text(s, "id"),
+            text(s, "name"),
+            tools.len(),
+            text(s, "runs")
+        );
+        if let Some(e) = s["error"].as_str() {
+            println!("    didn't start: {e}");
+        }
+    }
+    for f in items(result, "found") {
+        println!(
+            "{} is set up in {} only; add it with `portable open`",
+            text(f, "name"),
+            text(f, "app_name")
+        );
+    }
+}
+
+pub fn added_tools(server: &Value, _: &str) {
+    println!(
+        "Added {}, with {} tools. Apps see them in new conversations.",
+        text(server, "name"),
+        items(server, "tools").len()
+    );
+}
+
 pub fn apps(result: &Value, _: &str) {
     for a in items(result, "apps") {
         println!(

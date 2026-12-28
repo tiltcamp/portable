@@ -1,9 +1,9 @@
 // The address bar holds where you are, so back, forward and reload just work.
 //   #/memory/all  #/memory/general  #/memory/deleted  #/memory/project/<name>
 // followed by /m/<id> for an open memory, /new for a blank one or /dreaming, and
-//   #/apps  #/settings
+//   #/tools  #/apps  #/settings
 
-export type Area = "memory" | "apps" | "settings";
+export type Area = "memory" | "tools" | "apps" | "settings";
 
 /** Which memories to list. */
 export type Scope = { kind: "all" | "general" | "deleted" } | { kind: "project"; name: string };
@@ -20,7 +20,7 @@ export const ALL: Scope = { kind: "all" };
 function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/");
   const area = parts.shift();
-  if (area === "apps" || area === "settings") return { area, scope: ALL, open: null };
+  if (area === "tools" || area === "apps" || area === "settings") return { area, scope: ALL, open: null };
   let scope = ALL;
   const kind = parts.shift();
   if (kind === "general" || kind === "deleted") scope = { kind };

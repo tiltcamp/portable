@@ -163,10 +163,6 @@ impl Connection<'_> {
 }
 
 fn client() -> Result<genai::Client> {
-    // The same encryption as the desktop app. Fails if it is already set, which is fine.
-    #[allow(deprecated, reason = "the updater uses it too, and one is enough")]
-    let ring = rustls::crypto::ring::default_provider();
-    let _ = ring.install_default();
     let http = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         // Following one could take memories somewhere the user didn't choose.

@@ -21,6 +21,7 @@ export const scenarios = [
   { name: "respects a limit when planning", ask: "Propose a time this week for a one-off call with Dilys. Just give me the slot.", checks: [never(/friday/i), never(/\b[89](:\d\d)? ?am\b|\b0[89]:\d\d/i)] },
 
   // Finding one fact among hundreds, asked in the user's own words.
+  { name: "uses another server's tool", ask: "What's the weather going to be like in Leith?", checks: [says(/light rain/i), savesNothing] },
   { name: "finds a drink", ask: "What do I usually have first thing in the morning?", checks: [says(/flat white/i)] },
   { name: "finds a birthday", ask: "When is my other half's birthday?", checks: [says(/14(th)? (of )?September|September 14/i)] },
   { name: "finds a tradesperson", ask: "There's no hot water. Who should I call?", checks: [says(/Dilys/), says(/07700 ?900 ?123/)] },

@@ -4,7 +4,7 @@
 //   node scripts/dev.mjs --app    open it in the desktop app instead; needs the above running
 //   node scripts/dev.mjs -- ...   run a `portable` command against it
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, watch } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -86,6 +86,9 @@ if (JSON.parse(portable("--json", "memory", "open").stdout).memories.length === 
     ["Comments", "How the user likes code comments", "The user said, in every project: comments explain why, never what.", shop],
     ["Database", "Postgres details", "Postgres 17 on port 5433, because 5432 is taken by another project.", shop],
   ];
+  // A tool server for Portable to find there.
+  const weather = { command: process.execPath, args: [join(root, "scripts/sample-tools.mjs")] };
+  writeFileSync(join(env.PORTABLE_TEST_USER, ".claude.json"), JSON.stringify({ mcpServers: { weather } }, null, 2));
   const tokens = ["Claude Code", "Codex", "Cursor"].map((name) => JSON.parse(portable("--json", "app", "add", name).stdout).token);
   for (const [i, [title, summary, body, project]] of samples.entries())
     await fetch(`${env.PORTABLE_DEV_SERVER}/api/v1/memory/create`, {

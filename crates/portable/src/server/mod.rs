@@ -10,6 +10,7 @@ use crate::{
     home::{self, Address},
     key,
     operation::{self, Portable},
+    tools,
 };
 use anyhow::Context;
 use axum::{
@@ -33,6 +34,10 @@ struct Server {
 
 #[tokio::main]
 pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> anyhow::Result<()> {
+    // The same encryption as the desktop app, for every connection made here.
+    #[allow(deprecated, reason = "the updater uses it too, and one is enough")]
+    let ring = rustls::crypto::ring::default_provider();
+    let _ = ring.install_default();
     let _lock = home::lock(home)?;
     let store = Arc::new(key::open_store(home, passphrase_file)?);
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
@@ -47,12 +52,15 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> an
         port,
         sessions: Arc::default(),
         dreaming: Default::default(),
+        tools: Default::default(),
     };
+    let tools = portable.tools.clone();
     let server = Server {
         portable: portable.clone(),
         owner_token: address.owner_token.as_str().into(),
     };
     let watching = tokio::spawn(dream::watch(portable.clone()));
+    let idling = tokio::spawn(tools::stop_unused(tools.clone()));
     let router = Router::new()
         .route("/api/v1/status", get(status))
         .route("/api/v1/{feature}/{action}", post(operation))
@@ -68,9 +76,14 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> an
     let _ = writeln!(out, "Portable is running at http://127.0.0.1:{port}");
     let _ = writeln!(out, "Run `portable open` to see your memories.");
     let result = axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown())
+        .with_graceful_shutdown(async move {
+            shutdown().await;
+            // Or a tool that takes its time would keep us from stopping.
+            tools.stop_all().await;
+        })
         .await;
     watching.abort();
+    idling.abort();
     Address::remove(home);
     web::forget_launch(home);
     Ok(result?)

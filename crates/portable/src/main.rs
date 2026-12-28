@@ -13,6 +13,7 @@ mod server;
 mod service;
 mod store;
 mod text;
+mod tools;
 
 fn main() -> std::process::ExitCode {
     match cli::run() {

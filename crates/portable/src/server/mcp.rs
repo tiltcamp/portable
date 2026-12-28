@@ -2,8 +2,10 @@
 
 use crate::{
     access::Caller,
+    error::Error,
     memory,
     operation::{self, Operation, Portable},
+    tools,
 };
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
@@ -72,13 +74,27 @@ fn tool(op: &Operation) -> Tool {
 
 /// What to tell an app that connects. Connecting has to work even if the
 /// memories can't be read.
-async fn introduction(portable: &Portable) -> String {
+async fn introduction(portable: &Portable, context: &RequestContext<RoleServer>) -> String {
     let store = portable.store.clone();
-    let work = tokio::task::spawn_blocking(move || memory::introduction(&store, MAX_INSTRUCTIONS));
-    match work.await {
-        Ok(Ok(text)) => text,
-        _ => memory::INTRODUCTION.into(),
-    }
+    let caller = caller(context);
+    let work = tokio::task::spawn_blocking(move || {
+        let tools = caller.map(|c| tools::introduction(&store, &c));
+        let tools = tools
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+            .unwrap_or_default();
+        let room = MAX_INSTRUCTIONS - tools.chars().count();
+        match memory::introduction(&store, room) {
+            Ok(text) => text + &tools,
+            Err(_) => memory::INTRODUCTION.to_string() + &tools,
+        }
+    });
+    work.await.unwrap_or_else(|_| memory::INTRODUCTION.into())
+}
+
+fn internal(e: Error) -> ErrorData {
+    ErrorData::internal_error(e.to_string(), None)
 }
 
 impl ServerHandler for Mcp {
@@ -95,18 +111,19 @@ impl ServerHandler for Mcp {
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, ErrorData> {
         context.peer.set_peer_info(request.clone());
+        let introduction = introduction(&self.portable, &context).await;
         Ok(self
             .negotiate_initialize(&request)?
-            .with_instructions(introduction(&self.portable).await))
+            .with_instructions(introduction))
     }
 
     async fn discover(
         &self,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<DiscoverResult, ErrorData> {
         let info = self
             .get_info()
-            .with_instructions(introduction(&self.portable).await);
+            .with_instructions(introduction(&self.portable, &context).await);
         Ok(DiscoverResult::from_server_info(
             self.supported_protocol_versions().into_owned(),
             info,
@@ -120,9 +137,9 @@ impl ServerHandler for Mcp {
     ) -> Result<ListToolsResult, ErrorData> {
         let caller = caller(&context)?;
         let usable = |op: &&Operation| op.agent_tool && caller.require(op.scope).is_ok();
-        Ok(ListToolsResult::with_all_items(
-            operation::all().filter(usable).map(tool).collect(),
-        ))
+        let mut all: Vec<_> = operation::all().filter(usable).map(tool).collect();
+        all.extend(tools::offered(&self.portable.store, &caller).map_err(internal)?);
+        Ok(ListToolsResult::with_all_items(all))
     }
 
     async fn call_tool(
@@ -130,17 +147,21 @@ impl ServerHandler for Mcp {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let op = operation::all()
-            .find(|op| op.agent_tool && op.tool_name() == request.name)
-            .ok_or_else(|| ErrorData::invalid_params("unknown tool", None))?;
+        let caller = caller(&context)?;
+        let ours = operation::all().find(|op| op.agent_tool && op.tool_name() == request.name);
+        let Some(op) = ours else {
+            return match tools::call(&self.portable, &caller, request).await {
+                Ok(Some(result)) => Ok(result.into()),
+                Ok(None) => Err(ErrorData::invalid_params("unknown tool", None)),
+                Err(e) => Ok(CallToolResult::structured_error(e.to_json()).into()),
+            };
+        };
         let input = Value::Object(request.arguments.unwrap_or_default());
         // Failures go back as results so the model can read them and recover.
-        Ok(
-            match op.run(&self.portable, &caller(&context)?, input).await {
-                Ok(value) => CallToolResult::structured(value),
-                Err(e) => CallToolResult::structured_error(e.to_json()),
-            }
-            .into(),
-        )
+        Ok(match op.run(&self.portable, &caller, input).await {
+            Ok(value) => CallToolResult::structured(value),
+            Err(e) => CallToolResult::structured_error(e.to_json()),
+        }
+        .into())
     }
 }

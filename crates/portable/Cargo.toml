@@ -18,13 +18,14 @@ getrandom = "0.4.4"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 open = "5.4.5"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rmcp = { version = "3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rmcp = { version = "3.17.0", default-features = false, features = ["client", "server", "reqwest-tls-no-provider", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11.3"
+shlex = "2.0.1"
 subtle = "2.6.1"
 thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "signal", "process", "io-util", "time"] }

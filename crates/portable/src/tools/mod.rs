@@ -1,0 +1,442 @@
+//! Tools from other MCP servers, which every connected app gets through
+//! Portable. A server is set up once, here, and its tools are offered next to
+//! Portable's own. What each offers is remembered, so listing never waits.
+
+mod connection;
+mod how;
+#[cfg(test)]
+mod tests;
+
+pub use connection::{Running, stop_unused};
+
+use crate::{
+    access::{Caller, Scope},
+    apps::{self, Kind},
+    error::{Error, Result},
+    operation::{Nothing, Operation, Portable, op},
+    store::Store,
+    text,
+};
+use how::{How, Pasted};
+use rmcp::{
+    ErrorData,
+    model::{CallToolRequestParams, CallToolResult, ContentBlock, Tool},
+    service::ServiceError,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The setting that holds [`Servers`], keys included.
+const SETTING: &str = "tools";
+/// Apps put their own name for Portable in front, and some allow 64 in all.
+const MAX_NAME: usize = 48;
+const MAX_ID: usize = 24;
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Servers(Vec<Server>);
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Server {
+    /// Goes in front of its tools' names, so it never changes.
+    id: String,
+    name: String,
+    how: How,
+    on: bool,
+    /// What it said it has when last asked.
+    tools: Vec<Tool>,
+    /// Those the user has switched off.
+    off: BTreeSet<String>,
+    /// Why it didn't work the last time it was needed.
+    error: Option<String>,
+}
+
+impl Servers {
+    fn load(store: &Store) -> Result<Self> {
+        store.setting(SETTING)
+    }
+
+    fn get(&mut self, id: &str) -> Result<&mut Server> {
+        self.0
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| Error::NotFound(format!("tool server \"{id}\"")))
+    }
+}
+
+fn update(store: &Store, change: impl FnOnce(&mut Servers) -> Result<()>) -> Result<()> {
+    store.update_setting(SETTING, change)
+}
+
+/// Notes how a server last answered. It may have been removed meanwhile.
+fn note(store: &Store, id: &str, outcome: std::result::Result<Vec<Tool>, String>) -> Result<()> {
+    update(store, |servers| {
+        if let Ok(server) = servers.get(id) {
+            match outcome {
+                Ok(tools) => {
+                    server.tools = tools;
+                    server.error = None;
+                }
+                Err(e) => server.error = Some(e),
+            }
+        }
+        Ok(())
+    })
+}
+
+impl Server {
+    /// What apps know a tool as. It holds only what every AI service accepts,
+    /// and two underscores, which none of Portable's own tools have.
+    fn public(&self, tool: &str) -> String {
+        let plain: String = tool
+            .chars()
+            .map(|c| match c {
+                'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => c,
+                _ => '_',
+            })
+            .collect();
+        let name = format!("{}__{plain}", self.id);
+        if plain == tool && name.len() <= MAX_NAME {
+            return name;
+        }
+        // Tools that would now look the same still have to differ.
+        let hash = &text::hex(&Sha256::digest(tool))[..8];
+        format!("{:.*}_{hash}", MAX_NAME - 9, name)
+    }
+
+    fn offered(&self) -> impl Iterator<Item = &Tool> {
+        let usable = |t: &&Tool| self.on && !self.off.contains(&*t.name);
+        self.tools.iter().filter(usable)
+    }
+
+    /// Leaves out the keys: nobody needs to see them again.
+    fn to_json(&self) -> Value {
+        let tools: Vec<_> = self
+            .tools
+            .iter()
+            .map(|t| {
+                let notes = t.annotations.as_ref();
+                let title = t.title.as_ref().or(notes.and_then(|n| n.title.as_ref()));
+                json!({
+                    "name": t.name,
+                    "title": title,
+                    "description": t.description,
+                    "read_only": notes.and_then(|n| n.read_only_hint) == Some(true),
+                    "on": !self.off.contains(&*t.name),
+                })
+            })
+            .collect();
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "runs": self.how.summary(),
+            "on": self.on,
+            "error": self.error,
+            "tools": tools,
+        })
+    }
+}
+
+/// The tools an app gets besides Portable's own.
+pub fn offered(store: &Store, caller: &Caller) -> Result<Vec<Tool>> {
+    if caller.require(Scope::Tools).is_err() {
+        return Ok(Vec::new());
+    }
+    let mut all = Vec::new();
+    for server in Servers::load(store)?.0 {
+        all.extend(server.offered().map(|tool| {
+            let mut shown = tool.clone();
+            shown.name = server.public(&tool.name).into();
+            shown
+        }));
+    }
+    Ok(all)
+}
+
+/// One line on whose tools there are, for apps that look for a tool only when
+/// they have reason to think it exists.
+pub fn introduction(store: &Store, caller: &Caller) -> Result<Option<String>> {
+    if caller.require(Scope::Tools).is_err() {
+        return Ok(None);
+    }
+    let names: Vec<_> = Servers::load(store)?
+        .0
+        .iter()
+        .filter(|s| s.offered().next().is_some())
+        .map(|s| s.name.clone())
+        .collect();
+    let names = text::short(&names.join(", "), 400);
+    Ok((!names.is_empty()).then(|| {
+        format!("\n\nPortable also passes on tools from the user's other services: {names}.")
+    }))
+}
+
+/// Uses a tool by the name apps know it as. What the server says comes back as
+/// it is. Nothing, if there is no such tool.
+pub async fn call(
+    p: &Portable,
+    caller: &Caller,
+    request: CallToolRequestParams,
+) -> Result<Option<CallToolResult>> {
+    caller.require(Scope::Tools)?;
+    let servers = Servers::load(&p.store)?.0;
+    let Some((server, tool)) = servers.iter().find_map(|s| {
+        let tool = s.offered().find(|t| s.public(&t.name) == request.name)?;
+        Some((s, tool.name.clone()))
+    }) else {
+        return Ok(None);
+    };
+    let failed = |why: String| {
+        let text = format!("{}: {why}", server.name);
+        Ok(Some(CallToolResult::error(vec![ContentBlock::text(text)])))
+    };
+    let connection = match p.tools.get(p, &server.id, &server.how).await {
+        Ok(connection) => connection,
+        Err(why) => return failed(why),
+    };
+    let mut passed_on = CallToolRequestParams::new(tool);
+    passed_on.arguments = request.arguments;
+    match connection.peer().call_tool(passed_on).await {
+        Ok(result) => Ok(Some(result)),
+        // Trying again could do whatever it does twice.
+        Err(ServiceError::McpError(ErrorData { message, .. })) => failed(message.into()),
+        Err(e) => failed(connection.explain(&e.to_string())),
+    }
+}
+
+pub static OPERATIONS: &[Operation] = &[
+    op!(
+        "tool.list",
+        Nothing,
+        Admin,
+        [read_only],
+        "List the servers whose tools apps can use, and those found in other apps' settings.",
+        async |p, _i| list(&p)?
+    ),
+    op!(
+        "tool.add",
+        Add,
+        Admin,
+        [],
+        "Add a server, once it has answered. A command given here is run on this computer.",
+        async |p, i| add(&p, i).await?
+    ),
+    op!(
+        "tool.import",
+        Import,
+        Admin,
+        [],
+        "Add a server that another app is already set up to use. The app keeps its own copy.",
+        async |p, i| import(&p, i).await?
+    ),
+    op!(
+        "tool.switch",
+        Switch,
+        Admin,
+        [],
+        "Turn a server, or one of its tools, on or off for every app.",
+        async |p, i| switch(&p, i).await?
+    ),
+    op!(
+        "tool.refresh",
+        One,
+        Admin,
+        [],
+        "Connect to a server afresh, and see what tools it has now.",
+        async |p, i| refresh(&p, &i.server).await?
+    ),
+    op!(
+        "tool.remove",
+        One,
+        Admin,
+        [destructive],
+        "Forget a server, and any keys it was given.",
+        async |p, i| remove(&p, &i.server).await?
+    ),
+];
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Add {
+    /// As its instructions give it: a web address, a command, or JSON settings.
+    what: String,
+    /// Worked out if left out.
+    #[serde(default)]
+    name: Option<String>,
+    /// Environment variables for a command, or headers for a web address.
+    #[serde(default)]
+    keys: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Import {
+    app: Kind,
+    /// What it is called there.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Switch {
+    server: String,
+    /// The whole server if left out.
+    #[serde(default)]
+    tool: Option<String>,
+    on: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct One {
+    server: String,
+}
+
+fn list(p: &Portable) -> Result<Value> {
+    let servers = Servers::load(&p.store)?.0;
+    let mut seen: Vec<_> = servers.iter().map(|s| s.how.clone()).collect();
+    let mut found = Vec::new();
+    for (app, name, entry) in apps::servers(p)? {
+        let how = How::read(&entry).and_then(|how| not_us(p, how));
+        if let Ok(how) = &how {
+            if seen.contains(how) {
+                continue;
+            }
+            seen.push(how.clone());
+        }
+        found.push(json!({
+            "app": app,
+            "app_name": app.name(),
+            "name": name,
+            "runs": how.as_ref().map(How::summary).ok(),
+            "problem": how.err().map(|e| e.to_string()),
+        }));
+    }
+    let servers: Vec<_> = servers.iter().map(Server::to_json).collect();
+    Ok(json!({ "servers": servers, "found": found }))
+}
+
+async fn add(p: &Portable, input: Add) -> Result<Value> {
+    let Pasted { name, mut how } = how::parse(&input.what)?;
+    how.give(input.keys);
+    let name = match input.name.as_deref().map(text::line) {
+        Some(given) if !given.is_empty() => given,
+        _ => name,
+    };
+    connect(p, &name, how).await
+}
+
+async fn import(p: &Portable, input: Import) -> Result<Value> {
+    let (_, name, entry) = apps::servers(p)?
+        .into_iter()
+        .find(|(app, name, _)| *app == input.app && *name == input.name)
+        .ok_or_else(|| Error::NotFound(format!("\"{}\"", input.name)))?;
+    connect(p, &name, How::read(&entry)?).await
+}
+
+/// Portable's tools by way of Portable would only be there twice.
+fn not_us(p: &Portable, how: How) -> Result<How> {
+    for key in how.keys() {
+        let key = key.strip_prefix("Bearer ").unwrap_or(key);
+        if p.store.identify(key)?.is_some() {
+            return Err(Error::Invalid("that is Portable itself".into()));
+        }
+    }
+    Ok(how)
+}
+
+/// Adds a server if it works, so that a typing mistake is never saved.
+async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
+    let how = not_us(p, how)?;
+    let name = text::short(name, 60);
+    let servers = Servers::load(&p.store)?.0;
+    if let Some(same) = servers.iter().find(|s| s.how == how) {
+        return Err(Error::Invalid(format!(
+            "you already have this, as \"{}\"",
+            same.name
+        )));
+    }
+    let id = unique(&name, &servers);
+    let (connection, tools) = connection::open(p, &id, &how)
+        .await
+        .map_err(Error::Failed)?;
+    let server = Server {
+        id: id.clone(),
+        name,
+        how,
+        on: true,
+        tools,
+        off: BTreeSet::new(),
+        error: None,
+    };
+    let shown = server.to_json();
+    update(&p.store, |servers| {
+        // Another may have been added while this one was starting.
+        if servers.0.iter().any(|s| s.id == id) {
+            return Err(Error::Invalid(
+                "it was added twice at once; try again".into(),
+            ));
+        }
+        servers.0.push(server);
+        Ok(())
+    })?;
+    p.tools.keep(&id, connection).await;
+    Ok(shown)
+}
+
+/// Short and plain, as it becomes part of every tool's name.
+fn unique(name: &str, taken: &[Server]) -> String {
+    let words: Vec<_> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let mut id = words.join("-");
+    id.truncate(MAX_ID);
+    let id = id.trim_end_matches('-');
+    let id = if id.is_empty() { "tools" } else { id };
+    let free = |id: &String| taken.iter().all(|s| s.id != *id);
+    std::iter::once(id.to_string())
+        .chain((2..).map(|n| format!("{id}-{n}")))
+        .find(free)
+        .expect("numbers don't run out")
+}
+
+async fn switch(p: &Portable, input: Switch) -> Result<Value> {
+    update(&p.store, |servers| {
+        let server = servers.get(&input.server)?;
+        match input.tool.clone() {
+            None => server.on = input.on,
+            Some(tool) if !server.tools.iter().any(|t| t.name == tool) => {
+                return Err(Error::NotFound(format!("tool \"{tool}\"")));
+            }
+            Some(tool) if input.on => drop(server.off.remove(&tool)),
+            Some(tool) => drop(server.off.insert(tool)),
+        }
+        Ok(())
+    })?;
+    if input.tool.is_none() && !input.on {
+        p.tools.stop(&input.server).await;
+    }
+    Ok(json!({ "server": input.server, "on": input.on }))
+}
+
+async fn refresh(p: &Portable, id: &str) -> Result<Value> {
+    let how = Servers::load(&p.store)?.get(id)?.how.clone();
+    p.tools.stop(id).await;
+    p.tools.get(p, id, &how).await.map_err(Error::Failed)?;
+    Ok(Servers::load(&p.store)?.get(id)?.to_json())
+}
+
+async fn remove(p: &Portable, id: &str) -> Result<Value> {
+    update(&p.store, |servers| {
+        servers.get(id)?;
+        servers.0.retain(|s| s.id != id);
+        Ok(())
+    })?;
+    p.tools.stop(id).await;
+    Ok(json!({ "removed": id }))
+}

@@ -269,7 +269,7 @@ test("works in a narrow window", async ({ page, portable }) => {
   await page.getByRole("link", { name: /^Dreaming/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Dreaming" })).toBeInViewport();
   await page.getByRole("link", { name: "Back" }).click();
-  for (const name of ["Apps", "Settings"]) {
+  for (const name of ["Tools", "Apps", "Settings"]) {
     await page.getByRole("link", { name }).click();
     await expect(page.getByRole("heading", { level: 1, name })).toBeInViewport();
   }
@@ -406,4 +406,69 @@ test("choose AIs, their order, and how to pick", async ({ page, portable }) => {
   await page.getByRole("button", { name: "Stop using OpenAI API" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(allowed).toHaveCount(1);
+});
+
+test("add a tool server, switch things off, and remove it", async ({ page, portable }) => {
+  const { token } = portable.cli("app", "add", "App");
+  const sample = join(import.meta.dirname, "../../scripts/sample-tools.mjs");
+  await page.goto(portable.link());
+  const mcp = async (method: string, params: object = {}) => {
+    const response = await page.request.post(new URL("/mcp", page.url()).href, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25" },
+      data: { jsonrpc: "2.0", id: 1, method, params },
+    });
+    return (await response.json()).result;
+  };
+  const offered = async () =>
+    (await mcp("tools/list")).tools.map((t: any) => t.name).filter((n: string) => n.includes("__"));
+
+  await page.getByRole("link", { name: "Tools" }).click();
+  await page.getByRole("button", { name: "Add a tool server" }).click();
+  const what = page.getByLabel("Address, command or settings");
+  await what.fill("https://example.com/mcp");
+  await expect(page.getByLabel("API key")).toBeVisible();
+  await what.fill("no-such-program --weather");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("isn't installed");
+  await what.fill(`"${process.execPath}" "${sample}"`);
+  await page.getByLabel("Keys").fill("WEATHER_KEY=hunter2");
+  await page.getByLabel("Name").fill("Weather");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("Weather is ready, with 3 tools.")).toBeVisible();
+  expect(await offered()).toEqual(["weather__forecast", "weather__tides", "weather__set_alert"]);
+  const answer = await mcp("tools/call", { name: "weather__forecast", arguments: { place: "Leith" } });
+  expect(answer.content[0].text).toBe("forecast for Leith: light rain, with a key");
+
+  await page.getByRole("button", { name: /^Weather/ }).click();
+  await page.getByRole("switch", { name: "Use Set an alert" }).uncheck();
+  await expect(page.getByText("2 of 3 tools on")).toBeVisible();
+  expect(await offered()).toEqual(["weather__forecast", "weather__tides"]);
+  await page.getByRole("switch", { name: "Use Weather" }).uncheck();
+  await expect(page.getByRole("switch", { name: "Use tides" })).toBeDisabled();
+  expect(await offered()).toEqual([]);
+  await expect(page.locator("body")).not.toContainText("hunter2");
+
+  await page.getByRole("button", { name: "Remove Weather" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("switch")).toHaveCount(0);
+  expect(portable.cli("tool", "list").servers).toEqual([]);
+});
+
+test("share a tool server that another app has", async ({ page, portable }) => {
+  const folder = join(portable.home, "user");
+  mkdirSync(folder);
+  const sample = join(import.meta.dirname, "../../scripts/sample-tools.mjs");
+  const settings = JSON.stringify({ mcpServers: {
+    weather: { command: process.execPath, args: [sample] },
+    old: { type: "sse", url: "https://example.com/sse" },
+  } });
+  writeFileSync(join(folder, ".claude.json"), settings);
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: "Tools" }).click();
+  await page.getByText("Portable can't copy old").click();
+  await expect(page.getByText("doesn't support")).toBeVisible();
+  await page.getByRole("button", { name: "Add weather" }).click();
+  await expect(page.getByText("weather is ready, with 3 tools.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add weather" })).toBeHidden();
+  expect(readFileSync(join(folder, ".claude.json"), "utf8")).toBe(settings);
 });

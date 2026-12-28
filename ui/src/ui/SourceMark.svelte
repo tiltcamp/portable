@@ -27,10 +27,10 @@
 </script>
 
 <script lang="ts">
-  import Icon from "./Icon.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
 
   /** The logo of the app something came from. Always show the name nearby. */
-  let { name, large = false }: { name: string; large?: boolean } = $props();
+  let { name, large = false, fallback = "blocks" }: { name: string; large?: boolean; fallback?: IconName } = $props();
 
   // Gradients are looked up by id, which has to differ between copies.
   const id = $props.id();
@@ -42,7 +42,7 @@
   {:else if name === "Dreaming"}<Icon name="moon" />
   <!-- Only ever one of the files above; the name just picks which. -->
   {:else if svg}{@html svg}
-  {:else}<Icon name="blocks" />{/if}
+  {:else}<Icon name={fallback} />{/if}
 </span>
 
 <style>

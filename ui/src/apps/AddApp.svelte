@@ -53,7 +53,7 @@
   {/if}
   <p>If the app doesn't use your memories on its own, add this to its personal instructions:</p>
   <Copy text={INSTRUCTION} />
-  <Notice tone="ask"><p>Copy the key now, as it is shown only once. Anyone who has it can use your memories from this computer.</p></Notice>
+  <Notice tone="ask"><p>Copy the key now, as it is shown only once. Anyone who has it can use your memories and tools from this computer.</p></Notice>
   <div><button onclick={close}>Done</button></div>
 {:else}
   <h2>Connect another app</h2>
@@ -69,7 +69,7 @@
     {#if preset === "Other"}
       <label class="field"><span>App name</span><input bind:value={name} required maxlength="80" /></label>
     {/if}
-    <label class="check"><input type="checkbox" bind:checked={readOnly} /> Read only: it can't change your memories</label>
+    <label class="check"><input type="checkbox" bind:checked={readOnly} /> Read only: it can't change your memories or use your other tools</label>
     {#if action.error}<p class="error" role="alert">{action.error}</p>{/if}
     <div class="row">
       <button class="primary" disabled={action.busy}>Connect</button>

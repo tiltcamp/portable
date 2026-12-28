@@ -9,6 +9,7 @@ use crate::{
     memory,
     server::web::{self, Sessions},
     store::Store,
+    tools,
 };
 use futures::future::BoxFuture;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -23,6 +24,7 @@ pub struct Portable {
     pub port: u16,
     pub sessions: Arc<Sessions>,
     pub dreaming: dream::Running,
+    pub tools: tools::Running,
 }
 
 pub struct Operation {
@@ -74,6 +76,7 @@ pub fn all() -> impl Iterator<Item = &'static Operation> {
     [
         memory::OPERATIONS,
         dream::OPERATIONS,
+        tools::OPERATIONS,
         apps::OPERATIONS,
         ai::OPERATIONS,
         web::OPERATIONS,
@@ -164,7 +167,7 @@ pub mod testing {
         Caller {
             id: name.into(),
             name: name.into(),
-            scopes: vec![Scope::MemoryRead, Scope::MemoryWrite],
+            scopes: vec![Scope::MemoryRead, Scope::MemoryWrite, Scope::Tools],
         }
     }
 
@@ -182,6 +185,7 @@ pub mod testing {
                 port: 0,
                 sessions: Arc::default(),
                 dreaming: Default::default(),
+                tools: Default::default(),
             };
             Self { portable, dir }
         }

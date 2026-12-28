@@ -59,6 +59,33 @@ export interface Connected {
   instructed: boolean;
 }
 
+export interface Tool {
+  name: string;
+  title: string | null;
+  description: string | null;
+  read_only: boolean;
+  on: boolean;
+}
+/** An MCP server whose tools Portable passes on. */
+export interface ToolServer {
+  id: string;
+  name: string;
+  /** Its program or site, without anything private. */
+  runs: string;
+  on: boolean;
+  error: string | null;
+  tools: Tool[];
+}
+/** One that another app is set up to use. */
+export interface FoundServer {
+  app: string;
+  app_name: string;
+  name: string;
+  runs: string | null;
+  /** Why Portable can't copy it, if it can't. */
+  problem: string | null;
+}
+
 /** An AI that Portable itself could use. */
 export interface Ai {
   id: string;
@@ -218,6 +245,13 @@ export const api = {
   addApp: (name: string, read_only: boolean) =>
     call<{ name: string; token: string }>("app/add", { name, read_only }),
   disconnect: (app: string) => call("app/disconnect", { app }),
+  tools: () => call<{ servers: ToolServer[]; found: FoundServer[] }>("tool/list"),
+  addTools: (what: string, name: string, keys: Record<string, string>) =>
+    call<ToolServer>("tool/add", { what, name, keys }),
+  importTools: (app: string, name: string) => call<ToolServer>("tool/import", { app, name }),
+  switchTools: (server: string, on: boolean, tool?: string) => call("tool/switch", { server, on, tool }),
+  refreshTools: (server: string) => call<ToolServer>("tool/refresh", { server }),
+  removeTools: (server: string) => call("tool/remove", { server }),
   ais: () => call<Ais>("ai/list"),
   models: (choice: Choice) => call<{ models: string[] }>("ai/models", choice).then((r) => r.models),
   accounts: () => call<{ accounts: Record<string, Account>; reserve: number }>("ai/accounts"),

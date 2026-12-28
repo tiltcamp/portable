@@ -12,11 +12,13 @@
   import Welcome from "./memory/Welcome.svelte";
   import Settings from "./settings/Settings.svelte";
   import SignIn from "./SignIn.svelte";
+  import Tools from "./tools/Tools.svelte";
   import Icon, { type IconName } from "./ui/Icon.svelte";
   import Update from "./Update.svelte";
 
   const AREAS: { area: Area; name: string; icon: IconName; href: string }[] = [
     { area: "memory", name: "Memory", icon: "library", href: memories(ALL) },
+    { area: "tools", name: "Tools", icon: "wrench", href: "#/tools" },
     { area: "apps", name: "Apps", icon: "blocks", href: "#/apps" },
     { area: "settings", name: "Settings", icon: "settings", href: "#/settings" },
   ];
@@ -141,7 +143,8 @@
       </div>
     {:else}
       <main tabindex="-1">
-        {#if route.area === "apps"}<Apps />
+        {#if route.area === "tools"}<Tools />
+        {:else if route.area === "apps"}<Apps />
         {:else if route.area === "settings"}<Settings />
         {:else}<Welcome />{/if}
       </main>

@@ -154,6 +154,13 @@ fn a_real_older_database_upgrades_without_loss() {
         shape(&open(tempfile::tempdir().unwrap().path()))
     );
 
+    // Apps that could change memories can use tools too. Read-only ones can't.
+    let scopes = "SELECT count(*) FROM apps
+                  WHERE (scopes LIKE '%memory:write%') <> (scopes LIKE '%tools:use%')";
+    let count = |sql| store.conn().query_row(sql, [], |r| r.get::<_, i64>(0));
+    assert!(count("SELECT count(*) FROM apps").unwrap() > 0);
+    assert_eq!(count(scopes).unwrap(), 0);
+
     let t = Test::with(store, dir);
     let list = t.owner("memory.list", json!({}));
     assert_eq!((&list["all"], &list["deleted"]), (&json!(3), &json!(1)));

@@ -1,8 +1,8 @@
 # Portable
 
-Your memory, shared by every AI app you use. Portable runs on your computer and
+Your memory and tools, shared by every AI app you use. Portable runs on your computer and
 gives any MCP client the same encrypted memory, so what you tell one agent the
-others know too.
+others know too. Add an MCP server to it once, and they can all use that as well.
 
 Early development: expect breaking changes.
 
@@ -51,6 +51,16 @@ reason and can be undone. You can also ask any connected app to "tidy my memory"
 
 It is off until you choose an AI under Settings, because your memories are sent to it.
 
+### Tools
+
+On the Tools page, or with `portable tool add`, paste a web address, a command or the JSON that a
+tool server's instructions give you. Every connected app then gets its tools through Portable, except
+those limited to reading memory. Switch off any server or single tool for all apps at once. Portable
+also finds servers already set up in Claude Code, Claude Desktop and Codex, and can copy them.
+
+Apps see changes in new conversations. Servers that need you to sign in, rather than take an API key,
+don't work yet, nor do those that use the old SSE connection.
+
 ### AIs that Portable may use
 
 Settings shows which AI apps you have, your plan with each and how much of it is left. Portable can
@@ -63,7 +73,7 @@ your plans for you, and never uses an app that won't say what is left.
 
 - `crates/portable` is the program. Everything it can do is an operation (`operation.rs`), defined
   once with its input, permission and description by the feature it belongs to: `memory`, `dream`,
-  `apps` (the AI apps that use Portable) and `ai` (the AIs that Portable uses).
+  `tools` (other MCP servers), `apps` (the AI apps that use Portable) and `ai` (the AIs that Portable uses).
 - MCP (`/mcp`), the HTTP API (`/api/v1`, unstable) and the CLI are thin layers over those operations.
   To add a feature, add a module and list its operations in `operation.rs`.
 - Features share the encrypted database (`store`), access control (`access.rs`) and a way to run
@@ -71,6 +81,11 @@ your plans for you, and never uses an app that won't say what is left.
 - `crates/desktop` is the desktop app (Tauri): a window around the same web UI. It bundles the
   `portable` program and drives it, so the background service is the same with or without it.
 - `ui` is the web UI (Svelte), embedded in the binary. It only talks to the HTTP API.
+
+`tools` passes requests on to other MCP servers. It remembers what each offers, so listing tools
+never waits for one, connects when a tool is first used, shares that connection between apps, and
+closes it after half an hour without use. Tools are named `server__tool`. A call is never repeated,
+as it may already have done something.
 
 Two parts are for when Portable itself needs an AI:
 
@@ -102,6 +117,9 @@ memory requires the revision you read, so two agents can't silently overwrite ea
   images, no connections to other sites.
 - Dreaming treats memories as untrusted too: the AI it runs gets no tools and keeps no transcript.
   Service keys are kept in the encrypted database.
+- A tool server you add runs as you, or gets whatever an app sends it, so add only ones you trust.
+  Only you can add one; apps can't. Its keys are kept in the encrypted database and never shown again.
+  What a server says reaches your apps unchecked, as it would without Portable.
 - The desktop app installs only updates signed with our own key, and the signature covers the
   version, so an old release can't pose as a new one. Checking sends nothing about you beyond
   what any download reveals.

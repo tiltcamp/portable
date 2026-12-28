@@ -8,6 +8,9 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, process::Command};
 
+#[cfg(windows)]
+pub const NO_WINDOW: u32 = 0x0800_0000;
+
 /// A program, ready for its arguments, to be run in a folder of our own.
 pub fn command(program: &str, folder: &Path) -> Result<Command> {
     let program = find(program).context("it isn't on this computer any more")?;
@@ -25,7 +28,7 @@ pub fn command(program: &str, folder: &Path) -> Result<Command> {
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(windows)]
-    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    command.creation_flags(NO_WINDOW);
     Ok(command)
 }
 
@@ -115,12 +118,17 @@ fn login_path() -> Option<std::ffi::OsString> {
         .map(Into::into)
 }
 
+/// By its name, or by where it is.
 pub fn find(program: &str) -> Option<PathBuf> {
-    let names: &[&str] = if cfg!(windows) {
+    let path = Path::new(program);
+    let names: &[&str] = if cfg!(windows) && path.extension().is_none() {
         &[".exe", ".cmd"]
     } else {
         &[""]
     };
+    if path.components().count() > 1 {
+        return (path.is_absolute() && path.is_file()).then(|| path.into());
+    }
     folders()
         .iter()
         .filter(|f| f.is_absolute())
