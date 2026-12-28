@@ -15,7 +15,7 @@ depends = ["ui:install"]
 dir = "ui"
 run = "npm run build"
 sources = ["src/**/*", "public/*", "index.html", "vite.config.ts", "package-lock.json"]
-outputs = ["dist/index.html", "dist/app.js", "dist/app.css", "dist/icon.svg", "dist/licenses.json"]
+outputs = ["dist/index.html", "dist/app.js", "dist/app.css", "dist/icon.svg", "dist/latin.woff2", "dist/latin-ext.woff2", "dist/licenses.json"]
 
 [tasks.dev]
 description = "Run a separate copy with sample data that reloads as you edit"

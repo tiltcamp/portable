@@ -362,6 +362,28 @@ fn small_edits_keep_the_rest() {
 }
 
 #[test]
+fn only_changing_what_it_says_changes_who_said_it() {
+    let t = Test::new();
+    let (a, b) = (agent("a"), agent("b"));
+    let mut m = t
+        .run(&a, "memory.create", note("Tea", "black", None))
+        .unwrap();
+    let mut change = |more: Value| {
+        let mut input = json!({ "id": m["id"], "base_revision": m["revision"] });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let before = m["updated_at"].clone();
+        m = t.run(&b, "memory.update", input).unwrap();
+        (m["updated_by"].clone(), m["updated_at"] == before)
+    };
+    assert_eq!(change(json!({ "keywords": "drink" })), (json!("a"), true));
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(change(json!({ "body": "green" })), (json!("b"), false));
+}
+
+#[test]
 fn saving_points_out_likely_duplicates() {
     let m = Test::new();
     let create = |title: &str, summary: &str| {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { drafts } from "./lib/drafts.svelte";
+  import { anyUnsaved } from "./lib/drafts.svelte";
 
   interface Update {
     version: string;
@@ -21,7 +21,7 @@
   });
 
   // Restarting would lose these, so the app needs to know.
-  const unsaved = $derived(drafts.size > 0);
+  const unsaved = $derived(anyUnsaved());
   $effect(() => {
     if (app.portableApp) location.href = unsaved ? "portable:unsaved" : "portable:saved";
   });
@@ -57,9 +57,12 @@
 
 <style>
   aside {
-    position: fixed; right: 16px; bottom: 16px; z-index: 1; display: grid; gap: 10px; width: min(380px, calc(100vw - 32px));
-    padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); box-shadow: 0 4px 20px #0003;
+    position: fixed; right: 16px; bottom: 16px; z-index: 4; display: grid; gap: 10px; width: min(380px, calc(100vw - 32px));
+    padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow);
+    animation: appear 180ms ease-out;
   }
-  p { margin: 0; overflow-wrap: anywhere; }
+  p { overflow-wrap: anywhere; }
+  @keyframes appear { from { opacity: 0; translate: 0 8px; } }
+  @media (max-width: 860px) { aside { bottom: 76px; } }
   div { display: flex; flex-wrap: wrap; gap: 8px; }
 </style>

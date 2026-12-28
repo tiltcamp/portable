@@ -28,5 +28,14 @@ export function ago(iso: string) {
 }
 export const exact = (iso: string) => exactFormat.format(new Date(iso));
 
+/** Short enough for a list: a time today, otherwise a date. */
+export function when(iso: string) {
+  const at = new Date(iso);
+  const today = new Date();
+  if (at.toDateString() === today.toDateString()) return at.toLocaleTimeString(undefined, { timeStyle: "short" });
+  const year = at.getFullYear() === today.getFullYear() ? undefined : "numeric";
+  return at.toLocaleDateString(undefined, { day: "numeric", month: "short", year });
+}
+
 /** Forge projects read better without the host. */
 export const projectName = (name: string) => name.replace(/^(github|gitlab)\.com\//, "");

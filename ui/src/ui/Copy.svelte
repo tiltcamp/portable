@@ -19,6 +19,6 @@
 </div>
 
 <style>
-  .copy { display: flex; align-items: start; gap: 8px; width: 100%; padding: 8px 8px 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); text-align: left; }
-  code { flex: 1; align-self: center; font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+  .copy { display: flex; align-items: start; gap: 8px; width: 100%; padding: 8px 8px 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--chrome); text-align: left; }
+  code { flex: 1; align-self: center; font: 13px/1.5 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
 </style>

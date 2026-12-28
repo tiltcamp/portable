@@ -25,7 +25,11 @@ export default defineConfig({
   build: {
     // Fixed names, because the Rust binary embeds these exact files.
     rollupOptions: {
-      output: { entryFileNames: "app.js", assetFileNames: "app.[ext]", codeSplitting: false },
+      output: {
+        entryFileNames: "app.js",
+        assetFileNames: ({ names }) => /(latin(-ext)?)-wght/.exec(names[0] ?? "")?.[1]?.concat(".[ext]") ?? "app.[ext]",
+        codeSplitting: false,
+      },
     },
     // Not embedded. `mise run notices` ships it beside the binary.
     license: { fileName: "licenses.json" },

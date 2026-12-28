@@ -1,0 +1,14 @@
+/* What a memory says. */
+.prose { font-size: 17px; line-height: 27px; overflow-wrap: anywhere; }
+.prose > * { margin: 0 0 0.8em; }
+.prose > :last-child { margin-bottom: 0; }
+.prose :is(h1, h2, h3, h4) { font-size: 17px; line-height: 27px; font-weight: 650; letter-spacing: 0; }
+.prose > * + :is(h1, h2, h3, h4) { margin-top: 1.4em; }
+.prose :is(ul, ol) { padding-left: 1.4em; }
+.prose li::marker { color: var(--muted); }
+.prose code { padding: 0.1em 0.35em; border-radius: 4px; background: var(--chrome); font: 0.86em var(--mono); }
+.prose pre { padding: 14px; border-radius: 6px; background: var(--chrome); line-height: 1.5; overflow-x: auto; }
+.prose pre code { padding: 0; background: none; }
+.prose blockquote { padding-left: 1em; border-left: 3px solid var(--line); color: var(--muted); }
+.prose table { display: block; border-collapse: collapse; overflow-x: auto; }
+.prose :is(th, td) { padding: 5px 12px; border: 1px solid var(--line); text-align: left; }

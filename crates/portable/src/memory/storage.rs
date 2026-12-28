@@ -199,6 +199,9 @@ impl Store {
                 self.device_id
             ],
         )?;
+        // Who said it, and when, stay as they were if it still says the same.
+        // Otherwise pinning something, or a dream making everything easier to
+        // find, would hide where it came from.
         tx.execute(
             "INSERT INTO memories (id, revision, project, title, summary, body, keywords,
                 pinned, deleted, updated_by, created_at, updated_at)
@@ -208,7 +211,13 @@ impl Store {
                 project = excluded.project, title = excluded.title, summary = excluded.summary,
                 body = excluded.body, keywords = excluded.keywords, pinned = excluded.pinned,
                 deleted = excluded.deleted,
-                updated_by = excluded.updated_by, updated_at = excluded.updated_at",
+                (updated_by, updated_at) = (SELECT
+                    iif(same, memories.updated_by, excluded.updated_by),
+                    iif(same, memories.updated_at, excluded.updated_at)
+                    FROM (SELECT (memories.project, memories.title, memories.summary,
+                            memories.body, memories.deleted)
+                        IS (excluded.project, excluded.title, excluded.summary,
+                            excluded.body, excluded.deleted) AS same))",
             [&revision],
         )?;
         tx.execute(

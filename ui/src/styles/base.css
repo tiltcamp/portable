@@ -1,0 +1,82 @@
+/* Green means you can act, and yellow means Portable needs you. Nothing else
+   uses either, so what is selected or merely true stays neutral. */
+:root {
+  color-scheme: light dark;
+  --chrome: light-dark(#edf0f2, #101417);
+  --surface: light-dark(#ffffff, #181d21);
+  --selected: light-dark(#dfe5e9, #2a3238);
+  --hover: light-dark(#e6ebee, #20272c);
+  --ink: light-dark(#14191d, #e8edf0);
+  --muted: light-dark(#56616a, #9ca8b0);
+  --line: light-dark(#d8dee2, #2b3339);
+  --control: light-dark(#7f8b94, #6b7882);
+  --accent: light-dark(#12664f, #6fcfb0);
+  --on-accent: light-dark(#ffffff, #08231a);
+  --danger: light-dark(#b3261e, #ff9a90);
+  --ask: light-dark(#ffe9a8, #40340f);
+  --on-ask: light-dark(#4a3500, #ffe08a);
+  --added: light-dark(#d3ecdf, #1d4034);
+  --removed: light-dark(#f9dcd9, #4a2522);
+  --shadow: 0 8px 28px #0000002e;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font: 15px/21px "Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--chrome);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+#app { height: 100dvh; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 26px; line-height: 32px; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; overflow-wrap: anywhere; }
+h2 { font-size: 17px; line-height: 24px; font-weight: 650; }
+h1:focus { outline: none; }
+strong { font-weight: 600; }
+a { color: var(--accent); text-underline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+del { background: var(--removed); text-decoration-thickness: 1px; }
+ins { background: var(--added); text-decoration: none; }
+
+button, input, textarea, select { font: inherit; color: inherit; }
+button, a.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px;
+  padding: 4px 12px; border: 1px solid var(--control); border-radius: 6px; background: var(--surface);
+  color: var(--ink); text-decoration: none; white-space: nowrap; cursor: pointer; transition: background 120ms;
+}
+button:hover:not(:disabled), a.button:hover { background: var(--hover); }
+button:disabled { opacity: 0.55; cursor: default; }
+button.primary, a.button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.primary:hover:not(:disabled), a.button.primary:hover { background: color-mix(in srgb, var(--accent), var(--ink) 14%); }
+button.danger { color: var(--danger); }
+button.quiet { border-color: transparent; background: none; }
+button.quiet:hover:not(:disabled) { background: var(--hover); }
+button.icon { width: 32px; padding: 0; }
+
+input:not([type="checkbox"], [type="radio"]), textarea, select {
+  width: 100%; min-height: 36px; padding: 6px 10px; border: 1px solid var(--control); border-radius: 6px; background: var(--surface);
+}
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+input[type="checkbox"], input[type="radio"] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+
+.muted { color: var(--muted); }
+.small { font-size: 13px; line-height: 18px; }
+.error { color: var(--danger); }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Rows divided by lines: apps, AIs, changes. */
+.rows { margin: 0; padding: 0; border-top: 1px solid var(--line); list-style: none; }
+:where(.rows > li) { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.rows .about { flex: 1; min-width: 0; }
+
+/* A label, what it labels, and a hint. */
+.field { display: grid; gap: 4px; }
+.field > :first-child { font-weight: 600; }
+.check { display: flex; align-items: center; gap: 8px; }
+
+summary { cursor: pointer; }
+
+@media (pointer: coarse) {
+  button, a.button { min-height: 44px; }
+  button.icon { width: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 0s !important; } }

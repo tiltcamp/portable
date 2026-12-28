@@ -40,6 +40,8 @@ pub fn file(path: &str) -> Option<Response> {
         "/" => asset!("index.html", "text/html; charset=utf-8"),
         "/app.js" => asset!("app.js", "text/javascript; charset=utf-8"),
         "/app.css" => asset!("app.css", "text/css; charset=utf-8"),
+        "/latin.woff2" => asset!("latin.woff2", "font/woff2"),
+        "/latin-ext.woff2" => asset!("latin-ext.woff2", "font/woff2"),
         "/icon.svg" => asset!("icon.svg", "image/svg+xml"),
         _ => return None,
     };
@@ -52,7 +54,7 @@ pub fn harden(response: &mut Response) {
     for (name, value) in [
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; \
              connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),

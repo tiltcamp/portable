@@ -39,6 +39,12 @@ for (const [name, license, crate, file] of vendored) {
 // This one leaves its license out of the package.
 add(["Microsoft WebView2 loader (Windows)"], "BSD-3-Clause", read("scripts/licenses/webview2-loader.txt"));
 
+// Its icons are copied into ui/src/ui/Icon.svelte.
+add(["Lucide  https://lucide.dev"], "ISC", read("scripts/licenses/lucide.txt"));
+// Vite only lists JavaScript packages.
+add(["Atkinson Hyperlegible Next  https://github.com/googlefonts/atkinson-hyperlegible-next"], "OFL-1.1",
+  read("ui/node_modules/@fontsource-variable/atkinson-hyperlegible-next/LICENSE"));
+
 for (const { id, text, used_by } of about.licenses) {
   const names = used_by.map(({ crate }) => `${crate.name} ${crate.version}  ${crate.repository ?? ""}`.trim());
   add([...new Set(names)].sort(), id, text);

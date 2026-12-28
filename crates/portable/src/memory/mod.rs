@@ -34,6 +34,7 @@ pub struct Memory {
     /// Always in the index, however many memories there are.
     #[serde(skip_serializing_if = "is_false")]
     pub pinned: bool,
+    /// Who last changed what it says, which leaves out pinning it and `keywords`.
     pub updated_by: String,
     pub created_at: String,
     pub updated_at: String,

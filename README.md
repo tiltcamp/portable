@@ -18,7 +18,7 @@ mise run build
 ./target/release/portable open               # view memories and connect apps
 ```
 
-The Connected apps page, under Settings, sets up Claude Code, Claude Desktop and Codex with one click, as does
+The Apps page sets up Claude Code, Claude Desktop and Codex with one click, as does
 `portable app connect`. Both edit those apps' own settings files, and disconnecting undoes it.
 
 There is also a desktop app, with a window and a menu bar icon, that installs and upgrades the
@@ -31,7 +31,7 @@ menu can make that automatic, or stop the checks. Without the desktop app, upgra
 memories you had before are put back.
 
 Apps connect over HTTP. For those that can only launch a program, such as Claude Desktop,
-`portable connect` passes messages to the server; the Connected apps page has the settings.
+`portable connect` passes messages to the server; “Connect another app” on the Apps page has the settings.
 
 For apps that ignore MCP server instructions, add this to their personal instructions:
 

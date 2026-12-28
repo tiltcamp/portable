@@ -1,4 +1,4 @@
-// The only thing that talks to the server. Shapes mirror crates/core.
+// The only thing that talks to the server. Shapes mirror crates/portable.
 
 export interface Entry {
   id: string;
@@ -7,12 +7,12 @@ export interface Entry {
   summary: string;
   pinned?: boolean;
   updated_at: string;
+  updated_by: string;
 }
 export interface Memory extends Entry {
   revision: string;
   body: string;
   keywords?: string;
-  updated_by: string;
   created_at: string;
 }
 export interface Hit extends Entry {
@@ -38,21 +38,19 @@ export interface Listing {
   deleted: number;
   projects: { name: string; count: number }[];
 }
-export interface Client {
+/** An AI app that may use Portable. */
+export interface App {
   id: string;
   name: string;
-  scopes: string[];
-  created_at: string;
+  read_only: boolean;
   last_used_at: string | null;
-  revoked_at: string | null;
+  /** Set if Portable looks after its settings. */
+  kind: string | null;
 }
-
-/** An AI app that Portable can set up by itself. */
-export interface App {
-  app: string;
+/** One on this computer that Portable could connect by itself. */
+export interface Found {
+  kind: string;
   name: string;
-  found: boolean;
-  client_id: string | null;
 }
 export interface Connected {
   name: string;
@@ -62,7 +60,7 @@ export interface Connected {
 }
 
 /** An AI that Portable itself could use. */
-export interface Provider {
+export interface Ai {
   id: string;
   name: string;
   kind: "app" | "local" | "service";
@@ -70,21 +68,27 @@ export interface Provider {
   address?: string;
 }
 export interface Choice {
-  provider: string;
+  id: string;
   model?: string | null;
   address?: string | null;
   key?: string;
 }
-export interface Providers {
-  providers: Provider[];
+export interface Chosen extends Choice {
+  name: string;
+  kind: Ai["kind"];
+  has_key: boolean;
+}
+export interface Ais {
+  available: Ai[];
   /** Installed, but Portable can't use them. */
   unsupported: { name: string; why: string }[];
   /** The ones it may use, first choice first. */
-  chosen: (Choice & { name: string; has_key: boolean })[];
+  chosen: Chosen[];
   balance: boolean;
 }
 /** What an app says about the user's account with it. */
 export interface Account {
+  /** Not known if it couldn't be asked. */
   signed_in: boolean | null;
   plan: string | null;
   limits: { name: string; used: number; resets: string | number | null }[];
@@ -104,12 +108,24 @@ export interface DreamItem {
   undone: boolean;
   open: boolean;
   answer: string | null;
-  memories: { id: string; title: string; deleted: boolean }[];
+  memories: Subject[];
+}
+export interface Text {
+  title: string;
+  summary: string;
+  body: string;
+}
+export interface Subject {
+  id: string;
+  title: string;
+  deleted: boolean;
+  before: Text | null;
+  after: Text | null;
 }
 export interface Dream {
   id: string;
-  at: string;
-  thinker: string;
+  created_at: string;
+  ai: string;
   error: string | null;
   items: DreamItem[];
 }
@@ -197,25 +213,23 @@ export const api = {
   /** Where Portable is installed. */
   program: () =>
     send<{ program: string }>("GET", "status", session.token ?? "").then((r) => r.program),
-  clients: () => call<{ clients: Client[] }>("client/list").then((r) => r.clients),
-  addClient: (name: string, read_only: boolean) =>
-    call<{ id: string; name: string; token: string }>("client/create", { name, read_only }),
-  apps: () => call<{ apps: App[] }>("app/list").then((r) => r.apps),
-  connect: (app: string) => call<Connected>("app/connect", { app }),
+  apps: () => call<{ apps: App[]; found: Found[] }>("app/list"),
+  connect: (kind: string) => call<Connected>("app/connect", { kind }),
+  addApp: (name: string, read_only: boolean) =>
+    call<{ name: string; token: string }>("app/add", { name, read_only }),
   disconnect: (app: string) => call("app/disconnect", { app }),
-  providers: () => call<Providers>("ai/list"),
+  ais: () => call<Ais>("ai/list"),
   models: (choice: Choice) => call<{ models: string[] }>("ai/models", choice).then((r) => r.models),
   accounts: () => call<{ accounts: Record<string, Account>; reserve: number }>("ai/accounts"),
   addAi: (choice: Choice) => call("ai/add", choice),
-  removeAi: (provider: string) => call("ai/remove", { provider }),
+  removeAi: (id: string) => call("ai/remove", { id }),
   arrangeAi: (order: string[], balance: boolean) => call("ai/arrange", { order, balance }),
-  dreaming: () => call<Dreaming>("dreaming/status"),
-  automatic: (automatic: boolean) => call<Dreaming>("dreaming/configure", { automatic }),
-  dream: () => call<Dreaming>("dreaming/start"),
-  dreams: () => call<{ dreams: Dream[] }>("dream/list").then((r) => r.dreams),
+  dreaming: () => call<Dreaming>("dream/status"),
+  automatic: (automatic: boolean) => call<Dreaming>("dream/configure", { automatic }),
+  dream: () => call<Dreaming>("dream/start"),
+  dreams: (limit = 20) => call<{ dreams: Dream[] }>("dream/list", { limit }).then((r) => r.dreams),
   undoDream: (item: number) => call("dream/undo", { item }),
   answerDream: (item: number, answer: string) => call("dream/answer", { item, answer }),
-  revokeClient: (id: string) => call("client/revoke", { id }),
 };
 
 export const message = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");

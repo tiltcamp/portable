@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { message } from "./lib/api.svelte";
+  import { message } from "../lib/api.svelte";
 
+  /** Asks before something that can't be taken back, or not easily. */
   let { title, detail, action, run, close }: {
     title: string;
     detail: string;
     action: string;
-    run: () => Promise<unknown>;
+    run: () => Promise<unknown> | void;
     close: () => void;
   } = $props();
 
@@ -36,8 +37,8 @@
 </dialog>
 
 <style>
-  dialog { max-width: 400px; padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); color: var(--ink); }
+  dialog { max-width: 420px; padding: 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); color: var(--ink); }
   dialog::backdrop { background: #0006; }
-  h2 { font-size: 16px; margin-bottom: 6px; }
+  h2 { margin-bottom: 6px; }
   .row { justify-content: flex-end; margin-top: 18px; }
 </style>

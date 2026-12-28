@@ -23,9 +23,9 @@ test("needs a fresh link to get in", async ({ page, portable, browser }) => {
 
 test("write, edit, look back, restore", async ({ page, portable }) => {
   await page.goto(portable.link());
-  await page.getByRole("button", { name: "New" }).click();
+  await page.getByRole("button", { name: "Write one yourself" }).click();
   await page.getByLabel("Title").fill("Coffee");
-  await page.getByLabel("Summary").fill("How I take it");
+  await page.getByLabel("What apps see first").fill("How I take it");
   await page.getByRole("textbox", { name: "Memory" }).fill("Black, **no sugar**.");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.locator(".prose strong")).toHaveText("no sugar");
@@ -45,13 +45,15 @@ test("write, edit, look back, restore", async ({ page, portable }) => {
   await expect(page.locator(".prose")).toContainText("no sugar");
 });
 
-test("an empty list suggests connecting an app, or using one", async ({ page, portable }) => {
+test("says how to begin, until there is something to show", async ({ page, portable }) => {
   await page.goto(portable.link());
   await expect(page.getByRole("link", { name: "Connect an app" })).toBeVisible();
-  portable.cli("client", "add", "Codex");
+  portable.cli("app", "add", "Codex");
   await page.reload();
-  await expect(page.getByText("Tell one of your AI apps")).toBeVisible();
+  await expect(page.getByText("Codex is connected.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Connect an app" })).toBeHidden();
+  portable.add("First", "x");
+  await expect(page.getByRole("link", { name: /First/ })).toBeVisible({ timeout: 8_000 });
 });
 
 test("delete, restore, then erase forever", async ({ page, portable }) => {
@@ -60,9 +62,11 @@ test("delete, restore, then erase forever", async ({ page, portable }) => {
   await page.getByRole("link", { name: /Old address/ }).click();
   const confirm = page.getByRole("dialog");
   const remove = async () => {
+    await page.getByRole("button", { name: "More" }).click();
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await confirm.getByRole("button", { name: "Delete" }).click();
     await expect(page.getByText("No memories yet.")).toBeVisible();
+    await page.getByRole("button", { name: "All memories" }).click();
     await page.getByRole("link", { name: "Deleted 1" }).click();
     await page.getByRole("link", { name: /Old address/ }).click();
   };
@@ -93,6 +97,51 @@ test("an agent's edit is never silently overwritten", async ({ page, portable })
   expect(bodies).toEqual(["mine", "theirs", "first"]);
 });
 
+test("what someone typed is never thrown away without asking", async ({ page, portable }) => {
+  const m = portable.add("Plan", "first");
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: /Plan/ }).click();
+  await page.getByRole("button", { name: "Edit" }).click();
+  const body = page.getByRole("textbox", { name: "Memory" });
+  await body.fill("mine");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(body).toHaveValue("mine");
+
+  portable.cli("memory", "update", m.id, "--base-revision", m.revision, "--body", "theirs");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(page.getByRole("alert")).toBeInViewport();
+  await page.getByRole("button", { name: "Use theirs" }).click();
+  await expect(body).toHaveValue("theirs");
+  await page.getByRole("button", { name: "Put my text back" }).click();
+  await expect(body).toHaveValue("mine");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Discard" }).click();
+  await expect(page.locator(".prose")).toHaveText("theirs");
+});
+
+test("the keyboard is enough", async ({ page, portable }) => {
+  portable.add("One", "1");
+  portable.add("Two", "2");
+  await page.goto(portable.link());
+  await expect(page.getByRole("link", { name: /One/ })).toBeVisible();
+  await page.keyboard.press("/");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".prose")).toHaveText("1");
+  await page.getByRole("button", { name: "Edit" }).press("Enter");
+  await expect(page.getByRole("textbox", { name: "Memory" })).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.type("23");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.locator(".prose")).toHaveText("123");
+  await expect(page.getByRole("heading", { name: "One" })).toBeFocused();
+  await page.getByRole("button", { name: "New" }).press("Enter");
+  await expect(page.getByRole("textbox", { name: "Memory" })).toBeFocused();
+  await expect(page).toHaveTitle("New memory · Portable");
+});
+
 test("unsaved edits survive looking at something else", async ({ page, portable }) => {
   portable.add("One", "1");
   portable.add("Two", "2");
@@ -116,6 +165,7 @@ test("search, projects, and live updates", async ({ page, portable }) => {
   await expect(list).toHaveCount(1);
   await expect(list).toContainText("Pets");
   await page.getByLabel("Search all memories").fill("");
+  await page.getByRole("button", { name: "All memories" }).click();
   await page.getByRole("link", { name: "me/app 1" }).click();
   await expect(list).toHaveCount(1);
   await expect(list).toContainText("Deploys");
@@ -151,7 +201,8 @@ test("a hostile memory can't run code, phone home or fake the page", async ({ pa
 
 test("connect and disconnect an app", async ({ page, portable, request }) => {
   await page.goto(portable.link());
-  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Apps" }).click();
+  await page.getByRole("button", { name: "Connect another app" }).click();
   await page.getByText("Codex", { exact: true }).click();
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const command = await page.getByText("export PORTABLE_TOKEN=").innerText();
@@ -174,7 +225,7 @@ test("connect an app in one click", async ({ page, portable }) => {
   mkdirSync(folder, { recursive: true });
   const settings = () => readFileSync(join(folder, "config.toml"), "utf8");
   await page.goto(portable.link());
-  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Apps" }).click();
   await page.getByRole("button", { name: "Connect Codex", exact: true }).click();
   await expect(page.getByText("Codex is connected.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Connect Codex", exact: true })).toBeHidden();
@@ -187,7 +238,8 @@ test("connect an app in one click", async ({ page, portable }) => {
 
 test("Claude Desktop gets settings that work", async ({ page, portable }) => {
   await page.goto(portable.link());
-  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Apps" }).click();
+  await page.getByRole("button", { name: "Connect another app" }).click();
   await page.getByText("Claude Desktop", { exact: true }).click();
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const { command, args, env } = JSON.parse(await page.getByText('"mcpServers"').innerText())
@@ -212,8 +264,13 @@ test("works in a narrow window", async ({ page, portable }) => {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBe(0);
-  await page.getByRole("link", { name: "‹ Back" }).click();
+  await page.getByRole("link", { name: "Back" }).click();
   await expect(page.getByLabel("Search all memories")).toBeVisible();
+  for (const name of ["Dreaming", "Apps", "Settings"]) {
+    await page.getByRole("link", { name }).click();
+    await expect(page.getByRole("heading", { level: 1, name })).toBeInViewport();
+  }
+  await expect(page.getByRole("link", { name: "Memory", exact: true })).toBeInViewport();
 });
 
 test("offers updates in the desktop app, but never over unsaved edits", async ({ page, portable }) => {
@@ -243,7 +300,7 @@ test("offers updates in the desktop app, but never over unsaved edits", async ({
   await card.getByRole("button", { name: "Update" }).click();
   await expect.poll(() => asked.slice(-2)).toEqual(["portable:always-update", "portable:update"]);
 
-  await page.getByRole("button", { name: "New" }).click();
+  await page.getByRole("button", { name: "Write one yourself" }).click();
   await page.getByRole("textbox", { name: "Title" }).fill("Half-written");
   await expect(card.getByRole("button", { name: "Update" })).toBeDisabled();
   await expect.poll(() => asked.at(-1)).toBe("portable:unsaved");
@@ -264,12 +321,13 @@ test("pin a memory", async ({ page, portable }) => {
   await page.getByRole("link", { name: /Rule/ }).click();
   await page.getByRole("button", { name: "Pin", exact: true }).click();
   await expect(page.getByRole("button", { name: "Unpin" })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Rule.*Pinned/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pinned" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Memories" }).getByRole("listitem").first()).toContainText("Rule");
   expect(portable.cli("memory", "open").memories[0].title).toBe("Rule");
 });
 
 test("dream, answer a question, and undo", async ({ page, portable }) => {
-  const { token } = portable.cli("client", "add", "App");
+  const { token } = portable.cli("app", "add", "App");
   portable.add("Mine", "x");
   await page.goto(portable.link());
   for (const [title, body] of [["Coffee", "Flat white"], ["Coffee order", "Oat milk"], ["Home", "Elm Row"], ["Flat", "Oak Street"]])
@@ -321,17 +379,17 @@ test("choose AIs, their order, and how to pick", async ({ page, portable }) => {
   install("agy", "exit 1");
   await page.goto(portable.link());
   await page.getByRole("link", { name: "Settings" }).click();
-  await page.getByRole("link", { name: "AI", exact: true }).click();
-  await expect(page.getByText("Max plan")).toBeVisible();
+  await expect(page.getByText("Uses your Max plan")).toBeVisible();
   await expect(page.getByText("60% left, resets Dec 29 at 4am")).toBeVisible();
   await expect(page.getByText("Not signed in")).toBeVisible();
   await expect(page.getByRole("button", { name: "Use Codex" })).toBeDisabled();
+  await page.getByText("Portable can't use Antigravity").click();
   await expect(page.getByText("unencrypted copy")).toBeVisible();
   await page.getByRole("button", { name: "Use Claude Code" }).click();
 
   await page.getByRole("button", { name: "Add an online service" }).click();
   await page.getByLabel("Service", { exact: true }).selectOption("OpenAI API");
-  await page.getByLabel("Key", { exact: true }).fill("sk-x");
+  await page.getByLabel("API key", { exact: true }).fill("sk-x");
   await page.getByLabel("Model").fill("some-model");
   await page.getByRole("button", { name: "Use OpenAI API" }).click();
   const allowed = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: /Stop using/ }) });
@@ -343,5 +401,6 @@ test("choose AIs, their order, and how to pick", async ({ page, portable }) => {
   await expect(allowed.first()).toContainText("some-model");
   await expect(page.getByLabel("Use whichever plan has the most left")).toBeChecked();
   await page.getByRole("button", { name: "Stop using OpenAI API" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(allowed).toHaveCount(1);
 });
