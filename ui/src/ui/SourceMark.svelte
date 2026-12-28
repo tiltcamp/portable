@@ -1,6 +1,7 @@
 <script lang="ts" module>
-  // From Lobe Icons (https://lobehub.com/icons), with styles, titles and
-  // backgrounds taken out. Built in, so showing one tells nobody anything.
+  // AI apps are from Lobe Icons (https://lobehub.com/icons) and other services
+  // from Simple Icons (https://simpleicons.org), without styles, titles or
+  // backgrounds. Built in, so showing one tells nobody anything.
   const files = import.meta.glob<string>("./logos/*.svg", { query: "?raw", import: "default", eager: true });
   const logo = (name: string) => files[`./logos/${name}.svg`];
 
@@ -24,17 +25,43 @@
     [/\bamp\b/i, "amp"],
     [/\bjunie\b/i, "junie"],
   ];
+  /** Services that tools come from, called the same as their file. */
+  const PLAIN = Object.keys(files)
+    .map((path) => path.slice("./logos/".length, -".svg".length))
+    .filter((name) => !LOGOS.some(([, file]) => file === name))
+    // So that "googledrive" is tried before "google".
+    .sort((a, b) => b.length - a.length);
+  const OTHER_NAMES: [RegExp, string][] = [[/postgres/, "postgresql"], [/mongo/, "mongodb"], [/chrome/, "googlechrome"], [/elastic/, "elasticsearch"], [/gdrive/, "googledrive"], [/gcal/, "googlecalendar"]];
+
+  /** Finds a logo by any name something goes by, best first. */
+  function find(names: string[]) {
+    for (const name of names) {
+      const known = LOGOS.find(([pattern]) => pattern.test(name))?.[1];
+      if (known) return logo(known);
+      // "Google Drive" and "google-drive" count, but "tomake" isn't "make".
+      const words = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      const joined = [...words, ...words.slice(1).map((w, i) => words[i] + w)];
+      const plain = PLAIN.find((p) => joined.includes(p)) ?? OTHER_NAMES.find(([pattern]) => joined.some((w) => pattern.test(w)))?.[1];
+      if (plain) return logo(plain);
+    }
+  }
 </script>
 
 <script lang="ts">
   import Icon, { type IconName } from "./Icon.svelte";
 
   /** The logo of the app something came from. Always show the name nearby. */
-  let { name, large = false, fallback = "blocks" }: { name: string; large?: boolean; fallback?: IconName } = $props();
+  let { name, also, large = false, fallback = "blocks" }: {
+    name: string;
+    /** Something else to know it by, if the name says nothing. */
+    also?: string | null;
+    large?: boolean;
+    fallback?: IconName;
+  } = $props();
 
   // Gradients are looked up by id, which has to differ between copies.
   const id = $props.id();
-  const svg = $derived(logo(LOGOS.find(([pattern]) => pattern.test(name))?.[1] ?? "")?.replaceAll("ID", id));
+  const svg = $derived(find([name, also ?? ""])?.replaceAll("ID", id));
 </script>
 
 <span class={["mark", large && "large"]} aria-hidden="true">

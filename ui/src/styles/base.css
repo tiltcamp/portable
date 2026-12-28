@@ -80,3 +80,6 @@ summary { cursor: pointer; }
   button.icon { width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 0s !important; } }
+
+/* The page a browser ends on after signing in to a tool server. */
+.alone { display: grid; gap: 8px; max-width: 480px; margin: 20vh auto 0; padding: 0 24px; justify-items: center; text-align: center; }

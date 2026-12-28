@@ -1,17 +1,19 @@
 <script lang="ts">
   import { api, type App } from "../lib/api.svelte";
-  import { ALL, router } from "../lib/router.svelte";
+  import { ALL, memories, router } from "../lib/router.svelte";
   import Icon from "../ui/Icon.svelte";
   import Page from "../ui/Page.svelte";
 
   let apps = $state.raw<App[]>([]);
+  let tidiers = $state.raw<string[]>([]);
   $effect(() => {
     api.apps().then((r) => (apps = r.apps), () => {});
+    api.ais().then((r) => (tidiers = r.chosen.map((c) => c.name)), () => {});
   });
   const names = $derived(new Intl.ListFormat().format(apps.map((a) => a.name)));
 </script>
 
-<Page title="Welcome to Portable" intro="Tell one AI app something, and the others will know it too. Your memories are encrypted and stay on this computer.">
+<Page title="Welcome to Portable" intro="Tell one AI app something, and the others will know it too. Your memories are kept encrypted on this computer.">
   <ol>
     <li class={{ done: apps.length }}>
       <span class="step">{#if apps.length}<Icon name="check" />{:else}1{/if}</span>
@@ -42,9 +44,13 @@
       </div>
     </li>
   </ol>
+  {#if tidiers.length}
+    <p class="tidy muted">About once a day, Portable has {new Intl.ListFormat(undefined, { type: "disjunction" }).format(tidiers)} tidy your memories, using a little of your plan. You can undo any change, or <a href={memories(ALL, "dreaming")}>turn it off</a>.</p>
+  {/if}
 </Page>
 
 <style>
+  .tidy { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); }
   ol { display: grid; gap: 32px; margin: 40px 0 0; padding: 0; list-style: none; }
   li { display: grid; grid-template-columns: 32px 1fr; gap: 16px; }
   li > div { display: grid; gap: 8px; justify-items: start; padding-top: 4px; }

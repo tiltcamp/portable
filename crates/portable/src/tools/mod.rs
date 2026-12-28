@@ -4,10 +4,12 @@
 
 mod connection;
 mod how;
+mod sign_in;
 #[cfg(test)]
 mod tests;
 
 pub use connection::{Running, stop_unused};
+pub use sign_in::{PATH as SIGNED_IN, finish as finish_sign_in};
 
 use crate::{
     access::{Caller, Scope},
@@ -17,6 +19,7 @@ use crate::{
     store::Store,
     text,
 };
+use connection::Failure;
 use how::{How, Pasted};
 use rmcp::{
     ErrorData,
@@ -52,6 +55,11 @@ struct Server {
     off: BTreeSet<String>,
     /// Why it didn't work the last time it was needed.
     error: Option<String>,
+    #[serde(default)]
+    pass: Option<sign_in::Pass>,
+    /// Whether it is waiting for the user to sign in.
+    #[serde(default)]
+    signed_out: bool,
 }
 
 impl Servers {
@@ -79,9 +87,20 @@ fn note(store: &Store, id: &str, outcome: std::result::Result<Vec<Tool>, String>
                 Ok(tools) => {
                     server.tools = tools;
                     server.error = None;
+                    server.signed_out = false;
                 }
                 Err(e) => server.error = Some(e),
             }
+        }
+        Ok(())
+    })
+}
+
+fn note_signed_out(store: &Store, id: &str) -> Result<()> {
+    update(store, |servers| {
+        if let Ok(server) = servers.get(id) {
+            server.signed_out = true;
+            server.error = None;
         }
         Ok(())
     })
@@ -135,6 +154,7 @@ impl Server {
             "runs": self.how.summary(),
             "on": self.on,
             "error": self.error,
+            "signed_out": self.signed_out,
             "tools": tools,
         })
     }
@@ -195,7 +215,7 @@ pub async fn call(
     };
     let connection = match p.tools.get(p, &server.id, &server.how).await {
         Ok(connection) => connection,
-        Err(why) => return failed(why),
+        Err(why) => return failed(why.to_string()),
     };
     let mut passed_on = CallToolRequestParams::new(tool);
     passed_on.arguments = request.arguments;
@@ -203,6 +223,11 @@ pub async fn call(
         Ok(result) => Ok(Some(result)),
         // Trying again could do whatever it does twice.
         Err(ServiceError::McpError(ErrorData { message, .. })) => failed(message.into()),
+        Err(e) if e.is_authorization_required() => {
+            note_signed_out(&p.store, &server.id)?;
+            p.tools.stop(&server.id).await;
+            failed(Failure::SignedOut(None).to_string())
+        }
         Err(e) => failed(connection.explain(&e.to_string())),
     }
 }
@@ -231,6 +256,22 @@ pub static OPERATIONS: &[Operation] = &[
         [],
         "Add a server that another app is already set up to use. The app keeps its own copy.",
         async |p, i| import(&p, i).await?
+    ),
+    op!(
+        "tool.sign_in",
+        One,
+        Admin,
+        [],
+        "Get an address where the user can sign in to a server, in their browser.",
+        async |p, i| {
+            let How::Web { url, .. } = Servers::load(&p.store)?.get(&i.server)?.how.clone() else {
+                return Err(Error::Invalid("there is nothing to sign in to".into()));
+            };
+            let attempt = sign_in::prepare(&p, &url, None)
+                .await
+                .map_err(Error::Failed)?;
+            json!({ "url": p.tools.attempts.expect(&i.server, attempt) })
+        }
     ),
     op!(
         "tool.switch",
@@ -348,7 +389,8 @@ fn not_us(p: &Portable, how: How) -> Result<How> {
     Ok(how)
 }
 
-/// Adds a server if it works, so that a typing mistake is never saved.
+/// Adds a server if it works, so that a typing mistake is never saved. One that
+/// wants the user to sign in is added too, with the address for that.
 async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
     let how = not_us(p, how)?;
     let name = text::short(name, 60);
@@ -360,9 +402,21 @@ async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
         )));
     }
     let id = unique(&name, &servers);
-    let (connection, tools) = connection::open(p, &id, &how)
-        .await
-        .map_err(Error::Failed)?;
+    let (connection, tools, attempt) = match connection::open(p, &id, &how).await {
+        Ok((connection, tools)) => (Some(connection), tools, None),
+        Err(Failure::SignedOut(challenge)) => {
+            let How::Web { url, headers } = &how else {
+                unreachable!("programs can't ask for this")
+            };
+            if !headers.is_empty() {
+                return Err(Error::Failed("it didn't accept the key".into()));
+            }
+            let attempt = sign_in::prepare(p, url, challenge.as_deref());
+            let attempt = attempt.await.map_err(Error::Failed)?;
+            (None, Vec::new(), Some(attempt))
+        }
+        Err(e) => return Err(Error::Failed(e.to_string())),
+    };
     let server = Server {
         id: id.clone(),
         name,
@@ -371,8 +425,10 @@ async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
         tools,
         off: BTreeSet::new(),
         error: None,
+        pass: None,
+        signed_out: attempt.is_some(),
     };
-    let shown = server.to_json();
+    let mut shown = server.to_json();
     update(&p.store, |servers| {
         // Another may have been added while this one was starting.
         if servers.0.iter().any(|s| s.id == id) {
@@ -383,7 +439,12 @@ async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
         servers.0.push(server);
         Ok(())
     })?;
-    p.tools.keep(&id, connection).await;
+    if let Some(connection) = connection {
+        p.tools.keep(&id, connection).await;
+    }
+    if let Some(attempt) = attempt {
+        shown["sign_in_url"] = json!(p.tools.attempts.expect(&id, attempt));
+    }
     Ok(shown)
 }
 
@@ -427,7 +488,11 @@ async fn switch(p: &Portable, input: Switch) -> Result<Value> {
 async fn refresh(p: &Portable, id: &str) -> Result<Value> {
     let how = Servers::load(&p.store)?.get(id)?.how.clone();
     p.tools.stop(id).await;
-    p.tools.get(p, id, &how).await.map_err(Error::Failed)?;
+    match p.tools.get(p, id, &how).await {
+        // Which shows in what comes back.
+        Ok(_) | Err(Failure::SignedOut(_)) => {}
+        Err(e) => return Err(Error::Failed(e.to_string())),
+    }
     Ok(Servers::load(&p.store)?.get(id)?.to_json())
 }
 

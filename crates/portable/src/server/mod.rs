@@ -10,7 +10,7 @@ use crate::{
     home::{self, Address},
     key,
     operation::{self, Portable},
-    tools,
+    programs, tools,
 };
 use anyhow::Context;
 use axum::{
@@ -59,6 +59,8 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> an
         portable: portable.clone(),
         owner_token: address.owner_token.as_str().into(),
     };
+    // Takes a while, so it is better done before anyone is waiting.
+    tokio::spawn(programs::ready());
     let watching = tokio::spawn(dream::watch(portable.clone()));
     let idling = tokio::spawn(tools::stop_unused(tools.clone()));
     let router = Router::new()
@@ -143,6 +145,11 @@ async fn admit(server: &Server, mut request: Request) -> std::result::Result<Req
         && let Some(file) = web::file(path)
     {
         return Err(file);
+    }
+    // A browser on its way back from signing in to a tool server.
+    if request.method() == Method::GET && path == tools::SIGNED_IN {
+        let query = request.uri().query().unwrap_or_default();
+        return Err(web::signed_in(tools::finish_sign_in(portable, query).await));
     }
     if request.method() == Method::POST && path == "/api/v1/session" {
         return Err(sign_in(portable, headers));

@@ -1,5 +1,5 @@
-//! Dreaming: tidying memory while nobody is using it, with an AI the user has
-//! chosen or an app they are talking to.
+//! Dreaming: tidying memory while nobody is using it, with an AI the user
+//! has or an app they are talking to.
 
 mod plan;
 mod record;
@@ -72,9 +72,6 @@ pub static OPERATIONS: &[Operation] = &[
         [],
         "Choose whether it happens by itself.",
         |p, caller, i| {
-            if i.automatic {
-                needs_ai(p)?;
-            }
             p.store.update_setting(SETTING, |s: &mut Settings| {
                 *s = i;
                 Ok(())
@@ -153,11 +150,17 @@ struct Answer {
     answer: String,
 }
 
-/// Off until the user turns it on, because it shows their memories to an AI
-/// and uses their plan or money.
-#[derive(Default, Serialize, Deserialize, JsonSchema)]
+/// On unless the user turns it off. It uses the AI apps they already have, and
+/// leaves most of their plan alone.
+#[derive(Serialize, Deserialize, JsonSchema)]
 struct Settings {
     automatic: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { automatic: true }
+    }
 }
 
 /// Whether one is going on.
@@ -184,14 +187,6 @@ impl Drop for Turn {
     }
 }
 
-fn needs_ai(p: &Portable) -> Result<()> {
-    if ai::any_chosen(&p.store)? {
-        Ok(())
-    } else {
-        Err(Error::Invalid("choose an AI first".into()))
-    }
-}
-
 fn status(p: &Portable) -> Result<Value> {
     let state = p.store.dream_state()?;
     Ok(json!({
@@ -204,7 +199,11 @@ fn status(p: &Portable) -> Result<Value> {
 }
 
 fn start(p: &Portable) -> Result<()> {
-    needs_ai(p)?;
+    if !ai::any_chosen(&p.store)? {
+        return Err(Error::Invalid(
+            "there is no AI to do it with; add one in Settings".into(),
+        ));
+    }
     if p.store.dream_state()?.memories == 0 {
         return Err(Error::Invalid("there are no memories yet".into()));
     }
@@ -214,9 +213,7 @@ fn start(p: &Portable) -> Result<()> {
             let _turn = turn;
             let problem = match dream(&p, false).await {
                 Ok(true) => return,
-                Ok(false) => {
-                    "None of the AIs you chose is available. Check them in Settings.".into()
-                }
+                Ok(false) => "None of your AIs is available. Check them in Settings.".into(),
                 Err(e) => e.to_string(),
             };
             let _ = p.store.dream_failed(&problem);

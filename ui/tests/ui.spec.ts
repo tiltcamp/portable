@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "./server";
@@ -350,12 +350,11 @@ test("dream, answer a question, and undo", async ({ page, portable }) => {
   mkdirSync(folder);
   writeFileSync(join(folder, "claude"), `#!/bin/sh\necho '${JSON.stringify({ structured_output: plan })}'`, { mode: 0o700 });
 
+  // Nothing needs setting up, and it is easy to turn off.
   await page.getByRole("link", { name: /^Dreaming/ }).click();
-  await page.getByRole("link", { name: "Choose an AI" }).click();
-  await page.getByRole("button", { name: "Use Claude Code" }).click();
-  await page.getByRole("main").getByRole("link", { name: "Dreaming" }).click();
   await expect(page.getByText("with Claude Code")).toBeVisible();
-  await page.getByLabel("Dream automatically").check();
+  await expect(page.getByLabel("Dream automatically")).toBeChecked();
+  await page.getByLabel("Dream automatically").uncheck();
   await page.getByRole("button", { name: "Dream now" }).click();
 
   await expect(page.getByText("Both were about <b>coffee</b>.")).toBeVisible();
@@ -370,7 +369,7 @@ test("dream, answer a question, and undo", async ({ page, portable }) => {
   await expect(page.getByText("Undone")).toBeVisible();
   expect(portable.cli("memory", "open").memories).toHaveLength(5);
   await page.reload();
-  await expect(page.getByLabel("Dream automatically")).toBeChecked();
+  await expect(page.getByLabel("Dream automatically")).not.toBeChecked();
 });
 
 test("choose AIs, their order, and how to pick", async ({ page, portable }) => {
@@ -385,10 +384,14 @@ test("choose AIs, their order, and how to pick", async ({ page, portable }) => {
   await expect(page.getByText("Uses your Max plan")).toBeVisible();
   await expect(page.getByText("60% left, resets Dec 29 at 4am")).toBeVisible();
   await expect(page.getByText("Not signed in")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Use Codex" })).toBeDisabled();
   await page.getByText("Portable can't use Antigravity").click();
   await expect(page.getByText("unencrypted copy")).toBeVisible();
-  await page.getByRole("button", { name: "Use Claude Code" }).click();
+  // Both are used until told otherwise, and that is remembered.
+  await page.getByRole("button", { name: "Stop using Codex" }).click();
+  await expect(page.getByRole("button", { name: "Use Codex" })).toBeDisabled();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Stop using Claude Code" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop using Codex" })).toBeHidden();
 
   await page.getByRole("button", { name: "Add an online service" }).click();
   await page.getByLabel("Service", { exact: true }).selectOption("OpenAI API");
@@ -399,10 +402,11 @@ test("choose AIs, their order, and how to pick", async ({ page, portable }) => {
   await expect(allowed).toHaveCount(2);
   await page.getByRole("button", { name: "Move OpenAI API up" }).click();
   await expect(allowed.first()).toContainText("OpenAI API");
-  await page.getByLabel("Use whichever plan has the most left").check();
+  await expect(page.getByLabel("Use whichever plan has the most left")).toBeChecked();
+  await page.getByLabel("Use the first one that's available").check();
   await page.reload();
   await expect(allowed.first()).toContainText("some-model");
-  await expect(page.getByLabel("Use whichever plan has the most left")).toBeChecked();
+  await expect(page.getByLabel("Use the first one that's available")).toBeChecked();
   await page.getByRole("button", { name: "Stop using OpenAI API" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(allowed).toHaveCount(1);
@@ -471,4 +475,54 @@ test("share a tool server that another app has", async ({ page, portable }) => {
   await expect(page.getByText("weather is ready, with 3 tools.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Add weather" })).toBeHidden();
   expect(readFileSync(join(folder, ".claude.json"), "utf8")).toBe(settings);
+});
+
+test("sign in to a tool server", async ({ page, context, portable }) => {
+  test.slow();
+  const sample = spawn(process.execPath, [join(import.meta.dirname, "../../scripts/sample-tools.mjs"), "--web", "0"]);
+  try {
+    const url: string = await new Promise((resolve) => sample.stdout.once("data", (d) => resolve(String(d).trim())));
+    const { token } = portable.cli("app", "add", "App");
+    await page.goto(portable.link());
+    const forecast = async () => {
+      const response = await page.request.post(new URL("/mcp", page.url()).href, {
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25" },
+        data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "weather__forecast", arguments: { place: "Leith" } } },
+      });
+      return (await response.json()).result.content[0].text;
+    };
+    const signIn = async (link: string, choice: string) => {
+      const [other] = await Promise.all([context.waitForEvent("page"), page.getByRole(link === "Sign in" ? "link" : "button", { name: link }).click()]);
+      await other.getByRole("link", { name: choice }).click();
+      await expect(other.getByRole("heading", { name: choice === "Allow" ? "You're signed in" : "That didn't work" })).toBeVisible();
+      await other.close();
+    };
+
+    await page.getByRole("link", { name: "Tools" }).click();
+    await page.getByRole("button", { name: "Add a tool server" }).click();
+    await page.getByLabel("Address, command or settings").fill(url);
+    await page.getByLabel("Name").fill("Weather");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.getByText("Weather needs you to sign in.")).toBeVisible();
+    await signIn("Sign in", "Cancel");
+    await expect(page.getByText("it was cancelled")).toBeVisible({ timeout: 8_000 });
+    await page.reload();
+    await signIn("Sign in to Weather", "Allow");
+    await expect(page.getByText("3 tools.")).toBeVisible({ timeout: 8_000 });
+    expect(await forecast()).toContain("light rain");
+
+    // It gets a new pass by itself, until the server wants the user again.
+    await page.request.get(new URL("/expire", url).href);
+    expect(await forecast()).toContain("light rain");
+    expect((await (await page.request.get(new URL("/expire", url).href)).json()).refreshes).toBe(1);
+    await page.request.get(new URL("/forget", url).href);
+    expect(await forecast()).toContain("has to sign in first");
+    await expect(page.getByRole("button", { name: "Sign in to Weather" })).toBeVisible({ timeout: 8_000 });
+
+    // Nobody can send a browser there with a sign-in we didn't start.
+    await page.goto(new URL("/signed-in?code=x&state=y", page.url()).href);
+    await expect(page.getByRole("heading", { name: "That didn't work" })).toBeVisible();
+  } finally {
+    sample.kill();
+  }
 });

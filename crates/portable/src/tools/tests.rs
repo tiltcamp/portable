@@ -150,6 +150,8 @@ fn server(id: &str, tools: &[&str]) -> Server {
         tools: tools.iter().map(tool).collect(),
         off: BTreeSet::new(),
         error: None,
+        pass: None,
+        signed_out: false,
     }
 }
 

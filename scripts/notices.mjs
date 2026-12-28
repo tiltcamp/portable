@@ -42,6 +42,7 @@ add(["Microsoft WebView2 loader (Windows)"], "BSD-3-Clause", read("scripts/licen
 // Copied into ui/src/ui.
 add(["Lucide  https://lucide.dev"], "ISC", read("scripts/licenses/lucide.txt"));
 add(["Lobe Icons  https://github.com/lobehub/lobe-icons"], "MIT", read("scripts/licenses/lobe-icons.txt"));
+add(["Simple Icons  https://simpleicons.org"], "CC0-1.0", read("scripts/licenses/simple-icons.txt"));
 // Vite only lists JavaScript packages.
 add(["Atkinson Hyperlegible Next  https://github.com/googlefonts/atkinson-hyperlegible-next"], "OFL-1.1",
   read("ui/node_modules/@fontsource-variable/atkinson-hyperlegible-next/LICENSE"));

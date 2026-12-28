@@ -46,7 +46,7 @@
     <label class="field">
       <span>API key</span>
       <input type="password" bind:value={key} autocomplete="off" aria-describedby="key-hint" />
-      <span id="key-hint" class="small muted">If it needs one. Portable can't yet use servers that make you sign in.</span>
+      <span id="key-hint" class="small muted">Most don't need one: if you have to sign in, that comes next.</span>
     </label>
   {:else if command}
     <label class="field">

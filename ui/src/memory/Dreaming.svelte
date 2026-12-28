@@ -97,9 +97,9 @@
 
   {#if ai && !ai.chosen.length}
     <section>
-      <h2>Choose who does the thinking</h2>
-      <p>Dreaming needs an AI, such as one you already have.</p>
-      <div><a class="button primary" href="#/settings">Choose an AI</a></div>
+      <h2>It needs an AI</h2>
+      <p>Portable uses Claude Code or Codex if you have one of them, and found neither. You can also add a local model or an online service.</p>
+      <div><a class="button primary" href="#/settings">Add an AI</a></div>
     </section>
   {:else if ai}
     <section>
@@ -112,7 +112,7 @@
           <input type="checkbox" checked={status?.automatic} onchange={(e) => act(() => api.automatic(e.currentTarget.checked))} />
           Dream automatically
         </label>
-        <p class="small muted hint">At most once a day, when enough has changed and your apps have gone quiet.</p>
+        <p class="small muted hint">At most once a day, when enough has changed and your apps have gone quiet. Your memories are sent to the AI that does it.</p>
       </div>
     </section>
   {/if}

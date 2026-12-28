@@ -1,0 +1,257 @@
+//! Signing in to servers on the web, in the user's own browser (OAuth). They
+//! come back to an address of ours, which finishes the job.
+
+use super::{How, Servers, note, update};
+use crate::{operation::Portable, store::Store, text};
+use reqwest::{Url, redirect::Policy};
+use rmcp::transport::{
+    AuthClient,
+    auth::{
+        AuthError, AuthorizationManager, CredentialStore, InMemoryCredentialStore,
+        OAuthClientConfig, StoredCredentials,
+    },
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+/// Where browsers come back to.
+pub const PATH: &str = "/signed-in";
+/// Long enough to find a password, or make an account.
+const LIFETIME: Duration = Duration::from_secs(30 * 60);
+type Result<T> = std::result::Result<T, String>;
+
+/// What a server gave us to prove that the user signed in.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Pass {
+    credentials: Option<StoredCredentials>,
+    /// Some servers give Portable itself a secret as well.
+    secret: Option<String>,
+}
+
+/// Sign-ins that have begun, by the secret their browser has to come back with.
+#[derive(Clone, Default)]
+pub struct Attempts(Arc<Mutex<HashMap<String, Attempt>>>);
+
+/// Everything needed to finish, once we know which server it is for.
+pub struct Attempt {
+    server: String,
+    manager: AuthorizationManager,
+    received: InMemoryCredentialStore,
+    secret: Option<String>,
+    began: Instant,
+    /// Where the user signs in.
+    pub url: String,
+}
+
+fn back(p: &Portable) -> String {
+    format!("http://127.0.0.1:{}{PATH}", p.port)
+}
+
+/// Finds out how to sign in to a server, and introduces Portable to it.
+pub async fn prepare(p: &Portable, address: &str, challenge: Option<&str>) -> Result<Attempt> {
+    let no_way = "it needs a key, and doesn't let people sign in from Portable. If it gives \
+                  out API keys, add one";
+    let work = async {
+        let received = InMemoryCredentialStore::new();
+        let mut manager = AuthorizationManager::new(address).await?;
+        manager.set_credential_store(received.clone());
+        let found = manager.resolve_metadata_from_challenge(challenge).await?;
+        manager.set_metadata(found.metadata);
+        let scopes = manager.select_initial_scopes(&[]).await;
+        let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
+        let us = manager
+            .register_client("Portable", &back(p), &scopes)
+            .await?;
+        let url = manager.get_authorization_url(&scopes).await?;
+        Ok(Attempt {
+            server: String::new(),
+            manager,
+            received,
+            secret: us.client_secret,
+            began: Instant::now(),
+            url,
+        })
+    };
+    let attempt = match tokio::time::timeout(Duration::from_secs(60), work).await {
+        Ok(attempt) => attempt.map_err(|e: AuthError| match e {
+            AuthError::RegistrationFailed(_) | AuthError::NoAuthorizationSupport => no_way.into(),
+            e => format!(
+                "couldn't start signing in: {}",
+                text::short(&e.to_string(), 300)
+            ),
+        })?,
+        Err(_) => return Err("it took too long to say how to sign in".into()),
+    };
+    // The page turns this into a link, so it must be nothing but a web address.
+    match Url::parse(&attempt.url) {
+        Ok(url) if matches!(url.scheme(), "https" | "http") => Ok(attempt),
+        _ => Err("it gave an address for signing in that isn't one".into()),
+    }
+}
+
+impl Attempts {
+    /// Waits for the browser to come back. Any earlier attempt no longer counts.
+    pub fn expect(&self, server: &str, mut attempt: Attempt) -> String {
+        attempt.server = server.into();
+        let url = attempt.url.clone();
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        all.retain(|_, a| a.server != server && a.began.elapsed() < LIFETIME);
+        if let Some(state) = parameter(&url, "state") {
+            all.insert(state, attempt);
+        }
+        url
+    }
+
+    fn take(&self, state: &str) -> Option<Attempt> {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        all.remove(state).filter(|a| a.began.elapsed() < LIFETIME)
+    }
+}
+
+fn parameter(url: &str, name: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    let mut pairs = url.query_pairs();
+    pairs.find(|(k, _)| k == name).map(|(_, v)| v.into())
+}
+
+/// The browser is back. Whether the user is now signed in; if not, the page
+/// says why.
+pub async fn finish(p: &Portable, query: &str) -> bool {
+    let url = format!("{}?{query}", back(p));
+    // Without this, anyone could send a browser here.
+    let attempt = parameter(&url, "state").and_then(|s| p.tools.attempts.take(&s));
+    let Some(attempt) = attempt else {
+        return false;
+    };
+    let id = attempt.server.clone();
+    match complete(p, &url, attempt).await {
+        // Failing to connect is told apart from failing to sign in.
+        Ok(()) => super::refresh(p, &id).await.is_ok(),
+        Err(why) => {
+            let _ = note(&p.store, &id, Err(format!("signing in didn't work: {why}")));
+            false
+        }
+    }
+}
+
+async fn complete(p: &Portable, url: &str, attempt: Attempt) -> Result<()> {
+    if let Some(error) = parameter(url, "error") {
+        return Err(match parameter(url, "error_description") {
+            _ if error == "access_denied" => "it was cancelled".into(),
+            Some(why) => text::short(&why, 300),
+            None => text::short(&error, 300),
+        });
+    }
+    let code = parameter(url, "code").ok_or("the server didn't confirm it")?;
+    let state = parameter(url, "state").unwrap_or_default();
+    let issuer = parameter(url, "iss");
+    let exchange =
+        attempt
+            .manager
+            .exchange_code_for_token_with_issuer(&code, &state, issuer.as_deref());
+    match tokio::time::timeout(Duration::from_secs(60), exchange).await {
+        Ok(done) => done.map_err(|e| text::short(&e.to_string(), 300))?,
+        Err(_) => return Err("the server took too long".into()),
+    };
+    let credentials = attempt.received.load().await;
+    let pass = Pass {
+        credentials: credentials.map_err(|e| e.to_string())?,
+        secret: attempt.secret,
+    };
+    update(&p.store, |servers| {
+        let server = servers.get(&attempt.server)?;
+        server.pass = Some(pass);
+        server.signed_out = false;
+        Ok(())
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Keeps a pass up to date in the database, as servers replace them often.
+struct Kept {
+    store: Arc<Store>,
+    id: String,
+}
+
+fn broken(e: impl ToString) -> AuthError {
+    AuthError::CredentialStoreError(e.to_string())
+}
+
+#[async_trait::async_trait]
+impl CredentialStore for Kept {
+    async fn load(&self) -> std::result::Result<Option<StoredCredentials>, AuthError> {
+        let mut servers = Servers::load(&self.store).map_err(broken)?;
+        let pass = servers.get(&self.id).ok().and_then(|s| s.pass.take());
+        Ok(pass.and_then(|p| p.credentials))
+    }
+
+    async fn save(&self, credentials: StoredCredentials) -> std::result::Result<(), AuthError> {
+        self.set(Some(credentials))
+    }
+
+    async fn clear(&self) -> std::result::Result<(), AuthError> {
+        self.set(None)
+    }
+}
+
+impl Kept {
+    fn set(&self, credentials: Option<StoredCredentials>) -> std::result::Result<(), AuthError> {
+        update(&self.store, |servers| {
+            // It may have been removed meanwhile.
+            if let Ok(server) = servers.get(&self.id) {
+                server.pass.get_or_insert_default().credentials = credentials;
+            }
+            Ok(())
+        })
+        .map_err(broken)
+    }
+}
+
+/// A way to reach a server as the user, if they have signed in to it.
+pub async fn client(
+    p: &Portable,
+    id: &str,
+    how: &How,
+) -> Result<Option<AuthClient<reqwest::Client>>> {
+    let How::Web { url, .. } = how else {
+        return Ok(None);
+    };
+    let mut servers = Servers::load(&p.store).map_err(|e| e.to_string())?;
+    let Some(pass) = servers.get(id).ok().and_then(|s| s.pass.take()) else {
+        return Ok(None);
+    };
+    let connect = async {
+        let mut manager = AuthorizationManager::new(url.as_str()).await?;
+        manager.set_credential_store(Kept {
+            store: p.store.clone(),
+            id: id.into(),
+        });
+        if !manager.initialize_from_store().await? {
+            return Ok(None);
+        }
+        if let (Some(secret), Some(credentials)) = (pass.secret, pass.credentials) {
+            let us = OAuthClientConfig::new(credentials.client_id, back(p));
+            manager.configure_client(us.with_client_secret(secret))?;
+        }
+        let http = reqwest::Client::builder().redirect(same_site()).build()?;
+        Ok(Some(AuthClient::new(http, manager)))
+    };
+    connect.await.map_err(|e: AuthError| e.to_string())
+}
+
+/// Elsewhere has no business with the user's pass.
+fn same_site() -> Policy {
+    Policy::custom(|attempt| {
+        let keeps_body = matches!(attempt.status().as_u16(), 307 | 308);
+        let from = attempt.previous().last().map(Url::origin);
+        if keeps_body && attempt.previous().len() < 10 && from == Some(attempt.url().origin()) {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}

@@ -14,7 +14,7 @@ use crate::{
 use anyhow::{Context, Result};
 use axum::{
     http::{HeaderValue, header},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -46,6 +46,28 @@ pub fn file(path: &str) -> Option<Response> {
         _ => return None,
     };
     Some(([(header::CONTENT_TYPE, mime)], bytes).into_response())
+}
+
+/// What someone sees once they have signed in to a tool server.
+pub fn signed_in(worked: bool) -> Response {
+    let (title, next) = if worked {
+        (
+            "You're signed in",
+            "You can close this page and go back to Portable.",
+        )
+    } else {
+        (
+            "That didn't work",
+            "Go back to Portable, which says why, or try again from there.",
+        )
+    };
+    Html(format!(
+        "<!doctype html><html lang=en><meta charset=utf-8>\
+         <meta name=viewport content=\"width=device-width\"><title>{title} · Portable</title>\
+         <link rel=stylesheet href=/app.css><link rel=icon href=/icon.svg>\
+         <main class=alone><img src=/icon.svg alt=\"\" width=48 height=48><h1>{title}</h1><p>{next}</p></main>"
+    ))
+    .into_response()
 }
 
 /// Memories are written by AI agents, so the page is locked down as if their

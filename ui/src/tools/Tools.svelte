@@ -21,14 +21,20 @@
   const loading = new Action();
   const action = new Action();
 
+  const waiting = $derived(servers?.some((s) => s.on && s.signed_out) ?? false);
   const usable = $derived(found.filter((f) => !f.problem));
   const unusable = $derived(found.filter((f) => f.problem));
 
   const load = () => loading.run(async () => void ({ servers, found } = await api.tools()));
   $effect(() => {
     load();
-    const timer = setInterval(load, 5000);
-    return () => clearInterval(timer);
+    const timer = setInterval(load, waiting ? 1500 : 5000);
+    // They may have just signed in to something elsewhere.
+    addEventListener("focus", load);
+    return () => {
+      clearInterval(timer);
+      removeEventListener("focus", load);
+    };
   });
 
   async function done(server: ToolServer) {
@@ -58,7 +64,7 @@
 <Page title="Tools" intro="Give your AI apps new abilities. Add a tool server (MCP) once, here, and every connected app can use it.">
   {#if action.error || (loading.error && !servers)}<section><Trouble text={action.error || loading.error} /></section>{/if}
 
-  {#if added}
+  {#if added && !added.signed_out}
     <section>
       <Notice tone="done" role="status">
         <p><strong>{added.name} is ready, with {count(added.tools.length)}.</strong> Your apps see it once you start a new conversation. Some need to be reopened.</p>
@@ -70,7 +76,7 @@
     {#if servers.length}
       <section aria-label="Your tool servers">
         <ul class="rows">
-          {#each servers as s (s.id)}<Server server={s} changed={load} remove={() => (removing = s)} />{/each}
+          {#each servers as s (s.id)}<Server server={s} signInUrl={added?.id === s.id ? added.sign_in_url : undefined} changed={load} remove={() => (removing = s)} />{/each}
         </ul>
       </section>
     {/if}
@@ -91,7 +97,7 @@
           <ul class="rows">
             {#each usable as f (f.app + f.name)}
               <li>
-                <SourceMark name={f.name} fallback="wrench" large />
+                <SourceMark name={f.name} also={f.runs?.split(" ").at(-1)} fallback="wrench" large />
                 <div class="about">
                   <p><strong>{f.name}</strong></p>
                   <p class="small muted">In {f.app_name}. {f.runs}</p>

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+async-trait = "0.1"
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 dirs = "7.0.0"
@@ -18,7 +19,7 @@ getrandom = "0.4.4"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 open = "5.4.5"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rmcp = { version = "3.17.0", default-features = false, features = ["client", "server", "reqwest-tls-no-provider", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
+rmcp = { version = "3.17.0", default-features = false, features = ["auth", "client", "server", "reqwest-tls-no-provider", "transport-child-process", "transport-streamable-http-client-reqwest", "transport-streamable-http-server"] }
 rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 schemars = "1.2.3"

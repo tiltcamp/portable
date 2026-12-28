@@ -44,12 +44,13 @@ it and keeps your memories. To run it by hand instead, use `portable serve`.
 
 ### Dreaming
 
-Memories pile up: duplicates, clutter, notes that disagree. On the Dreaming page you can choose an
-AI to tidy them, now or automatically about once a day. It joins duplicates, removes clutter, makes
+Memories pile up: duplicates, clutter, notes that disagree. About once a day, when enough has changed
+and your apps are quiet, Portable has an AI you already use tidy them. It joins duplicates, removes clutter, makes
 memories easier to find, and asks you about anything only you can settle. Each change comes with a
 reason and can be undone. You can also ask any connected app to "tidy my memory".
 
-It is off until you choose an AI under Settings, because your memories are sent to it.
+This is on from the start if you have Claude Code or Codex, and your memories are sent to the one that
+does it. Turn it off on the Dreaming page, or remove an app under Settings to never use that one.
 
 ### Tools
 
@@ -58,16 +59,18 @@ tool server's instructions give you. Every connected app then gets its tools thr
 those limited to reading memory. Switch off any server or single tool for all apps at once. Portable
 also finds servers already set up in Claude Code, Claude Desktop and Codex, and can copy them.
 
-Apps see changes in new conversations. Servers that need you to sign in, rather than take an API key,
-don't work yet, nor do those that use the old SSE connection.
+If a server wants you to sign in, Portable gives you a link for that and keeps you signed in. Some, such
+as GitHub's, only let apps they have approved do this; give those an API key instead.
+
+Apps see changes in new conversations. Servers that use the old SSE connection don't work.
 
 ### AIs that Portable may use
 
-Settings shows which AI apps you have, your plan with each and how much of it is left. Portable can
-use Claude Code and Codex, which count towards your plan; Ollama and LM Studio, which stay on your
-computer; and services you have a key for. Allow several, and it uses the first available or the
-plan with the most left, and moves on if one fails. What it does by itself leaves the last 20% of
-your plans for you, and never uses an app that won't say what is left.
+Settings shows which AI apps you have, your plan with each and how much of it is left. Portable
+uses Claude Code and Codex if you have them, which count towards your plan. You can add Ollama and LM
+Studio, which stay on your computer, and services you have a key for. With several, it uses the plan
+with the most left, or the first available if you prefer, and moves on if one fails. What it does by
+itself leaves the last 20% of your plans for you, and never uses an app that won't say what is left.
 
 ## How it fits together
 
@@ -115,10 +118,11 @@ memory requires the revision you read, so two agents can't silently overwrite ea
   stops.
 - Memories are written by AI, so the web UI treats their text as untrusted: no HTML, no
   images, no connections to other sites.
-- Dreaming treats memories as untrusted too: the AI it runs gets no tools and keeps no transcript.
+- Dreaming sends your memories to an AI app on this computer, and so to the company behind it, unless
+  you turn it off. It treats memories as untrusted too: the AI it runs gets no tools and keeps no transcript.
   Service keys are kept in the encrypted database.
 - A tool server you add runs as you, or gets whatever an app sends it, so add only ones you trust.
-  Only you can add one; apps can't. Its keys are kept in the encrypted database and never shown again.
+  Only you can add one; apps can't. Its keys, and what it gives Portable when you sign in, are kept in the encrypted database and never shown again.
   What a server says reaches your apps unchecked, as it would without Portable.
 - The desktop app installs only updates signed with our own key, and the signature covers the
   version, so an old release can't pose as a new one. Checking sends nothing about you beyond

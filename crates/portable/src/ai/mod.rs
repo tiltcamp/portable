@@ -1,9 +1,9 @@
-//! Asking an AI something, whichever one the user has chosen to provide.
+//! Asking an AI something, whichever one the user has.
 //!
 //! There is one kind of request: instructions and some text go in, and JSON of
 //! a given shape comes out. It can come from one of the [`apps`] on this
-//! computer or from one of the [`services`]. The user can choose several, and
-//! [`ask`] picks one: whichever comes first or has the most of its plan left,
+//! computer, all of which are used unless the user says otherwise, or from one
+//! of the [`services`] they add. [`ask`] picks one: whichever comes first or has the most of its plan left,
 //! moving on to the next if it can't answer. What needs an AI never has to know
 //! which it got.
 
@@ -23,7 +23,7 @@ use schemars::{JsonSchema, generate::SchemaSettings, transform::transform_subsch
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use services::{Connection, SERVICES, Service};
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 const SETTING: &str = "ai";
 /// What work the user didn't start leaves of a plan, so that they never find
@@ -42,7 +42,7 @@ pub static OPERATIONS: &[Operation] = &[
         Nothing,
         Admin,
         [read_only],
-        "List the AIs Portable could use, and those the user has chosen.",
+        "List the AIs Portable could use, and those it may.",
         async |p, _i| list(&p).await?
     ),
     op!(
@@ -90,6 +90,9 @@ pub static OPERATIONS: &[Operation] = &[
         |p, caller, i| {
             p.store.update_setting(SETTING, |c: &mut Chosen| {
                 c.ais.retain(|a| a.id != i.id);
+                if APPS.iter().any(|a| a.id == i.id) {
+                    c.unwanted.insert(i.id);
+                }
                 Ok(())
             })?;
             chosen(&p.store)?.to_json()
@@ -103,6 +106,7 @@ pub static OPERATIONS: &[Operation] = &[
         "Set which AIs to prefer.",
         |p, caller, i| {
             p.store.update_setting(SETTING, |c: &mut Chosen| {
+                c.include_found();
                 let place = |a: &Choice| i.order.iter().position(|id| *id == a.id);
                 // Any it doesn't mention go last, as they were.
                 c.ais.sort_by_key(|a| place(a).unwrap_or(usize::MAX));
@@ -139,13 +143,25 @@ struct Choice {
     key: Option<String>,
 }
 
-/// Those the user has chosen, first choice first. Kept in the encrypted
-/// database because of the keys.
-#[derive(Default, Serialize, Deserialize)]
+/// Those Portable may use, first choice first. Kept in the encrypted database
+/// because of the keys.
+#[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Chosen {
     ais: Vec<Choice>,
     balance: bool,
+    /// Apps the user doesn't want used. Any others on this computer are.
+    unwanted: BTreeSet<String>,
+}
+
+impl Default for Chosen {
+    fn default() -> Self {
+        Self {
+            ais: Vec::new(),
+            balance: true,
+            unwanted: BTreeSet::new(),
+        }
+    }
 }
 
 enum Ai {
@@ -221,6 +237,19 @@ impl Choice {
 }
 
 impl Chosen {
+    /// The apps on this computer are used unless the user says otherwise, so
+    /// that nothing needs setting up. Looks for programs: see [`programs::ready`].
+    fn include_found(&mut self) {
+        for app in APPS.iter().filter(|a| a.here()) {
+            if !self.unwanted.contains(app.id) && self.ais.iter().all(|a| a.id != app.id) {
+                self.ais.push(Choice {
+                    id: app.id.into(),
+                    ..Choice::default()
+                });
+            }
+        }
+    }
+
     /// Everything but the keys.
     fn to_json(&self) -> Value {
         let ais: Vec<_> = self
@@ -281,6 +310,7 @@ fn order(candidates: &mut [(Choice, Option<f64>)], balance: bool) {
 fn chosen(store: &Store) -> Result<Chosen> {
     let mut chosen: Chosen = store.setting(SETTING)?;
     chosen.ais.retain(|a| a.ai().is_ok());
+    chosen.include_found();
     Ok(chosen)
 }
 
@@ -305,6 +335,9 @@ fn add(store: &Store, mut choice: Choice) -> Result<()> {
                 return invalid(format!("{} needs a key", service.name));
             }
         }
+        // So that it goes after those, as they were there first.
+        chosen.include_found();
+        chosen.unwanted.remove(&choice.id);
         match chosen.ais.iter_mut().find(|a| a.id == choice.id) {
             Some(old) => *old = choice,
             None => chosen.ais.push(choice),

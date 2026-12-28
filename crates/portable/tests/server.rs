@@ -806,10 +806,8 @@ fn dreams_with_a_service() {
     let s = Server::start();
     s.coffee();
     assert!(s.owner("dream/start", json!({})).is_err(), "nothing chosen");
-    assert!(
-        s.owner("dream/configure", json!({ "automatic": true }))
-            .is_err()
-    );
+    let status = s.owner("dream/status", json!({})).unwrap();
+    assert_eq!(status["automatic"], true, "on from the start");
     let away = json!({ "id": "custom", "model": "m", "address": "http://example.com/v1" });
     assert!(s.owner("ai/add", away).unwrap_err().contains("https"));
 
@@ -893,11 +891,10 @@ fn dreams_with_an_app_on_this_computer() {
 
     // Each reports trouble its own way.
     let failed = r#"{"is_error":true,"result":"Please run /login"}"#;
+    // Being here is enough for it to be used.
     s.install("claude", &format!("{log}echo '{failed}'; exit 1"));
-    s.owner("ai/add", json!({ "id": "claude-code" })).unwrap();
     assert_eq!(s.dream()["error"], "Claude Code: Please run /login");
     s.install("codex", &format!("{log}echo 'out of credit' >&2; exit 1"));
-    s.owner("ai/add", json!({ "id": "codex" })).unwrap();
     s.owner("ai/remove", json!({ "id": "claude-code" }))
         .unwrap();
     assert_eq!(s.dream()["error"], "Codex: out of credit");
@@ -956,9 +953,6 @@ fn uses_the_plan_with_the_most_left() {
     );
     assert_eq!(accounts["codex"]["limits"][0]["name"], "Week");
 
-    for id in ["claude-code", "codex"] {
-        s.owner("ai/add", json!({ "id": id })).unwrap();
-    }
     let order = |balance: bool, order: [&str; 2]| {
         s.owner("ai/arrange", json!({ "order": order, "balance": balance }))
             .unwrap();
@@ -988,7 +982,6 @@ fn an_app_that_will_not_say_is_still_worth_asking() {
         echo '{{"id":1,"error":{{"code":-32601}}}}'; echo '{{"id":2,"error":{{"code":-32601}}}}'"#
         ),
     );
-    s.owner("ai/add", json!({ "id": "codex" })).unwrap();
     assert_eq!(s.dream()["error"], Value::Null);
 }
 

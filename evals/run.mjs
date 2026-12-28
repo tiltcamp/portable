@@ -156,7 +156,7 @@ async function dream(provider) {
   const wrong = [];
   try {
     const before = await portable.memories();
-    await portable.call("ai/add", { id: provider });
+    for (const { id } of (await portable.call("ai/list")).chosen) if (id !== provider) await portable.call("ai/remove", { id });
     await portable.call("dream/start");
     const limit = Date.now() + 180_000;
     do {

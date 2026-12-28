@@ -1,7 +1,10 @@
 //! Connections to tool servers. Each is made when first needed and shared by
 //! every app, then dropped once nobody has used it for a while.
 
-use super::{How, note};
+use super::{
+    How, note, note_signed_out,
+    sign_in::{self, Attempts},
+};
 use crate::{operation::Portable, programs, store::Store};
 use futures::future::join_all;
 use rmcp::{
@@ -26,12 +29,30 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const IDLE: Duration = Duration::from_secs(30 * 60);
 /// How much of what a program prints is kept, to explain why it failed.
 const KEPT: usize = 2_000;
-/// What can go wrong, in words for the user or their AI.
-type Result<T> = std::result::Result<T, String>;
+type Result<T> = std::result::Result<T, Failure>;
 
-/// The connections there are now.
+/// What went wrong, in words for the user or their AI.
+#[derive(Debug, thiserror::Error)]
+pub enum Failure {
+    /// With what the server said about how to sign in.
+    #[error("the user has to sign in first, on the Tools page in Portable")]
+    SignedOut(Option<String>),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl<T: Into<String>> From<T> for Failure {
+    fn from(why: T) -> Self {
+        Self::Other(why.into())
+    }
+}
+
+/// What there is now.
 #[derive(Clone, Default)]
-pub struct Running(Arc<Mutex<HashMap<String, Slot>>>);
+pub struct Running {
+    connections: Arc<Mutex<HashMap<String, Slot>>>,
+    pub(super) attempts: Attempts,
+}
 
 /// Held while connecting, so that two apps in a hurry share one connection.
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<Connection>>>>;
@@ -44,7 +65,7 @@ pub struct Connection {
 
 impl Running {
     fn slots(&self) -> MutexGuard<'_, HashMap<String, Slot>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.connections.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn slot(&self, id: &str) -> Slot {
@@ -60,12 +81,14 @@ impl Running {
             *connection.used() = Instant::now();
             return Ok(connection.clone());
         }
-        let (connection, outcome) = match open(p, id, how).await {
-            Ok((connection, tools)) => (Ok(connection), Ok(tools)),
-            Err(e) => (Err(e.clone()), Err(e)),
-        };
-        note(&p.store, id, outcome).map_err(|e| e.to_string())?;
-        let connection = Arc::new(connection?);
+        let opened = open(p, id, how).await;
+        match &opened {
+            Ok((_, tools)) => note(&p.store, id, Ok(tools.clone())),
+            Err(Failure::SignedOut(_)) => note_signed_out(&p.store, id),
+            Err(Failure::Other(why)) => note(&p.store, id, Err(why.clone())),
+        }
+        .map_err(|e| e.to_string())?;
+        let connection = Arc::new(opened?.0);
         *slot = Some(connection.clone());
         Ok(connection)
     }
@@ -208,20 +231,27 @@ pub async fn open(p: &Portable, id: &str, how: &How) -> Result<(Connection, Vec<
                     .map(|(name, value)| Some((name.parse().ok()?, value.parse().ok()?)))
                     .collect::<Option<_>>()
                     .ok_or("a header has characters that aren't allowed")?;
-                let transport = StreamableHttpClientTransport::from_config(config);
-                client.serve(transport).await
+                match sign_in::client(p, id, how).await? {
+                    Some(signed_in) => {
+                        let transport =
+                            StreamableHttpClientTransport::with_client(signed_in, config);
+                        client.serve(transport).await
+                    }
+                    None => {
+                        let transport = StreamableHttpClientTransport::from_config(config);
+                        client.serve(transport).await
+                    }
+                }
             }
         };
         let service = service.map_err(|e| {
             if matches!(e, ClientInitializeError::ConnectionClosed(_)) {
-                "it stopped before it was ready".to_string()
+                Failure::from("it stopped before it was ready")
             } else if e.is_authorization_required() {
-                "it needs a key, or for you to sign in. Portable can't sign in to servers yet, \
-                 but if this one has API keys, add one"
-                    .to_string()
+                Failure::SignedOut(e.auth_challenge().map(Into::into))
             } else {
                 let e = anyhow::Error::from(e);
-                e.root_cause().to_string()
+                e.root_cause().to_string().into()
             }
         })?;
         let tools = tools(service.peer()).await?;
@@ -240,10 +270,11 @@ pub async fn open(p: &Portable, id: &str, how: &How) -> Result<(Connection, Vec<
             },
             tools,
         )),
-        Err(e) => {
+        Err(Failure::SignedOut(challenge)) => Err(Failure::SignedOut(challenge)),
+        Err(Failure::Other(e)) => {
             // What it printed on the way out may still be arriving.
             tokio::time::sleep(Duration::from_millis(100)).await;
-            Err(explain(&e, &printed))
+            Err(explain(&e, &printed).into())
         }
     }
 }
@@ -262,7 +293,7 @@ fn start(
         unreachable!("only for programs")
     };
     if programs::find(program).is_none() {
-        return Err(format!("\"{program}\" isn't installed on this computer"));
+        return Err(format!("\"{program}\" isn't installed on this computer").into());
     }
     let ours = p.home.join("tools");
     let mut command = programs::command(program, folder.as_deref().unwrap_or(&ours))
@@ -279,7 +310,7 @@ fn start(
     TokioChildProcess::builder(command)
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("couldn't start it: {e}"))
+        .map_err(|e| format!("couldn't start it: {e}").into())
 }
 
 /// It has to be read either way, or the program would stop once it backs up.

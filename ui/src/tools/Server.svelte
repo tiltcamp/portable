@@ -4,10 +4,11 @@
   import Icon from "../ui/Icon.svelte";
   import SourceMark from "../ui/SourceMark.svelte";
   import Switch from "../ui/Switch.svelte";
+  import SignIn from "./SignIn.svelte";
   import Trouble from "./Trouble.svelte";
 
   /** One server, which opens up to show its tools. */
-  let { server, changed, remove }: { server: ToolServer; changed: () => Promise<unknown>; remove: () => void } = $props();
+  let { server, signInUrl, changed, remove }: { server: ToolServer; signInUrl?: string; changed: () => Promise<unknown>; remove: () => void } = $props();
 
   let open = $state(false);
   const id = $props.id();
@@ -25,6 +26,7 @@
   const total = $derived(server.tools.length);
   const summary = $derived(
     !server.on ? "Off"
+    : server.signed_out ? "Not signed in"
     : on < total ? `${on} of ${total} tools on`
     : total === 1 ? "1 tool" : `${total} tools`,
   );
@@ -32,7 +34,7 @@
 
 <li class="server">
   <div class="head">
-    <SourceMark name={server.name} fallback="wrench" large />
+    <SourceMark name={server.name} also={server.runs.split(" ").at(-1)} fallback="wrench" large />
     <button class="quiet name" aria-expanded={open} aria-controls={id} onclick={() => (open = !open)}>
       <span class="words">
         <strong>{server.name}</strong>
@@ -43,7 +45,12 @@
     <Switch label="Use {server.name}" on={server.on} change={(on) => act(() => api.switchTools(server.id, on))} />
   </div>
 
-  {#if server.error && server.on}
+  {#if server.signed_out && server.on}
+    <div class="more trouble">
+      <SignIn {server} url={signInUrl} />
+      {#if server.error}<Trouble text={server.error} />{/if}
+    </div>
+  {:else if server.error && server.on}
     <div class="more trouble">
       <Trouble before="Didn't work the last time: " text={server.error} />
       <div><button disabled={action.busy} onclick={() => act(() => api.refreshTools(server.id))}>{action.busy ? "Connecting…" : "Try again"}</button></div>
@@ -64,7 +71,7 @@
             <Switch label="Use {t.title ?? t.name}" on={t.on} disabled={!server.on} change={(on) => act(() => api.switchTools(server.id, on, t.name))} />
           </li>
         {:else}
-          <li class="muted">It has no tools.</li>
+          <li class="muted">{server.signed_out ? "Its tools show here once you sign in." : "It has no tools."}</li>
         {/each}
       </ul>
       <div class="row">

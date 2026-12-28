@@ -74,6 +74,9 @@ export interface ToolServer {
   runs: string;
   on: boolean;
   error: string | null;
+  signed_out: boolean;
+  /** Where to, if it was just added and needs that. */
+  sign_in_url?: string;
   tools: Tool[];
 }
 /** One that another app is set up to use. */
@@ -249,6 +252,7 @@ export const api = {
   addTools: (what: string, name: string, keys: Record<string, string>) =>
     call<ToolServer>("tool/add", { what, name, keys }),
   importTools: (app: string, name: string) => call<ToolServer>("tool/import", { app, name }),
+  signInTools: (server: string) => call<{ url: string }>("tool/sign_in", { server }).then((r) => r.url),
   switchTools: (server: string, on: boolean, tool?: string) => call("tool/switch", { server, on, tool }),
   refreshTools: (server: string) => call<ToolServer>("tool/refresh", { server }),
   removeTools: (server: string) => call("tool/remove", { server }),

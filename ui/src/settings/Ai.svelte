@@ -70,7 +70,7 @@
 
 <section class="first">
   <h2>AI for Portable</h2>
-  <p class="muted"><a href={memories(ALL, "dreaming")}>Dreaming</a> needs an AI. Choose which Portable may use. What it's working on, such as your memories, is sent to the one it picks.</p>
+  <p class="muted"><a href={memories(ALL, "dreaming")}>Dreaming</a> needs an AI. Portable uses the apps it finds on this computer, unless you remove them here. What it's working on, such as your memories, is sent to the one it picks.</p>
   {#if action.error}<p class="error" role="alert">{action.error}</p>{/if}
 
   {#if chosen.length}
