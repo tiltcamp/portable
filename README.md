@@ -195,7 +195,7 @@ working agreement, for people as much as for AI agents.
 
 To rehearse, run the Release workflow by hand, on every system or just one; it stops before the
 draft. Only changes to packaging, signing or updating need it. To check that a download
-was built here, run `gh attestation verify <file> --repo tiltcamp/portable`.
+was built here, run `gh attestation verify <file> --repo useportable/portable`.
 
 Signing reads these secrets from the `release` environment:
 

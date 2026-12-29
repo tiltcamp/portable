@@ -1,7 +1,7 @@
 # Security
 
 Please report vulnerabilities privately through
-[GitHub's security advisories](https://github.com/tiltcamp/portable/security/advisories/new),
+[GitHub's security advisories](https://github.com/useportable/portable/security/advisories/new),
 not in a public issue.
 
 Portable aims to keep your memory safe from other people using your computer, websites you

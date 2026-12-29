@@ -35,7 +35,7 @@
     {:else}
       <p>
         <strong>Portable {update.version} is available.</strong>
-        <a href="https://github.com/tiltcamp/portable/releases/tag/v{encodeURIComponent(update.version)}" target="_blank" rel="noopener noreferrer">What's new</a>
+        <a href="https://github.com/useportable/portable/releases/tag/v{encodeURIComponent(update.version)}" target="_blank" rel="noopener noreferrer">What's new</a>
       </p>
       {#if update.problem}<p class="error" role="alert">It didn't install: {update.problem}</p>{/if}
       {#if unsaved}<p class="muted">Save or discard your edits first.</p>{/if}

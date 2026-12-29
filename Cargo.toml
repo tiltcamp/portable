@@ -9,7 +9,7 @@ version = "0.3.0"
 edition = "2024"
 rust-version = "1.91"
 license = "Apache-2.0"
-repository = "https://github.com/tiltcamp/portable"
+repository = "https://github.com/useportable/portable"
 publish = false
 
 [profile.release]
