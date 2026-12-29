@@ -103,17 +103,15 @@ pub async fn prepare(
                 manager.configure_client(us.clone())?;
                 us
             }
+            // They can then tell the user that it is Portable who asks.
+            None if reads_pages && id_page_is_up().await => {
+                let us = OAuthClientConfig::new(ID_PAGE, back(p));
+                manager.configure_client(us.clone())?;
+                us
+            }
             None => {
                 let name = "Portable";
-                match manager.register_client(name, &back(p), &scopes).await {
-                    // Second, as it needs our website to be up.
-                    Err(AuthError::RegistrationFailed(_)) if reads_pages => {
-                        let us = OAuthClientConfig::new(ID_PAGE, back(p));
-                        manager.configure_client(us.clone())?;
-                        us
-                    }
-                    us => us?,
-                }
+                manager.register_client(name, &back(p), &scopes).await?
             }
         };
         let mut url = manager.get_authorization_url(&scopes).await?;
@@ -145,6 +143,16 @@ pub async fn prepare(
         Ok(url) if matches!(url.scheme(), "https" | "http") => Ok(attempt),
         _ => Err("it gave an address for signing in that isn't one".into()),
     }
+}
+
+/// Services have to read it, so without it we register with them instead.
+async fn id_page_is_up() -> bool {
+    if cfg!(test) {
+        return true;
+    }
+    let work = async { reqwest::get(ID_PAGE).await?.error_for_status() };
+    let answer = tokio::time::timeout(Duration::from_secs(5), work).await;
+    matches!(answer, Ok(Ok(_)))
 }
 
 impl Attempts {

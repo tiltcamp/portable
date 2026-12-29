@@ -383,7 +383,7 @@ fn an_app_made_once_does_for_the_whole_company() {
 
 /// The sample reads the page we publish, and checks it as a strict one would.
 #[test]
-fn services_that_refuse_new_apps_are_shown_the_id_page() {
+fn services_that_read_id_pages_are_shown_ours() {
     use crate::operation::testing::{Sample, get, wait};
     let sample = Sample::start(&["--id-page"]);
     let mut t = Test::new();

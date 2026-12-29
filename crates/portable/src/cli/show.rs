@@ -163,6 +163,13 @@ pub fn activity(result: &Value, _: &str) {
 }
 
 pub fn added_tools(server: &Value, _: &str) {
+    if let Some(url) = server["sign_in_url"].as_str() {
+        println!(
+            "Added {}. To use it, sign in here within half an hour:\n\n  {url}",
+            text(server, "name")
+        );
+        return;
+    }
     println!(
         "Added {}, with {} tools. Apps see them in new conversations.",
         text(server, "name"),

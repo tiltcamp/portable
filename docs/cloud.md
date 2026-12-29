@@ -35,8 +35,8 @@ Three kinds of service, from least to most involvement:
 - **No server involved.** GitHub's device flow needs only a public ID. Google's desktop apps are
   issued a secret that isn't expected to stay secret. Portable talks to them directly.
 - **An ID page.** A fixed public page describing Portable (`sites/id`), for services using
-  the new MCP standard. Portable shows it only to those that won't register it by themselves, so the
-  rest don't depend on our website (built, not published yet).
+  the new MCP standard, who can then tell the user that Portable is asking. If our website is down,
+  Portable registers with the service instead, as it does with the rest (built).
 - **A secret we hold.** Asana, HubSpot and Slack. Portable sends the sign-in code to our server,
   which adds the secret, passes it on, and returns the tokens. It stores and logs neither. Renewing
   a sign-in goes the same way, so these services stop working if our server is down for long.
