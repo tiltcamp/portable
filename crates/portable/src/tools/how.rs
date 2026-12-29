@@ -239,7 +239,7 @@ impl How {
         .checked()
     }
 
-    fn checked(self) -> Result<Self> {
+    pub fn checked(self) -> Result<Self> {
         let texts: Vec<&String> = match &self {
             How::Program {
                 command, args, env, ..

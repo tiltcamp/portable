@@ -41,9 +41,9 @@
 
 <section>
   <h2>Your computers</h2>
-  <p class="muted">Have the same memories on all of them. They connect straight to each other where they can, and nobody else can read what they send. Two computers sync while both are on.</p>
+  <p class="muted">Have the same memories and tools on all of them. They connect straight to each other where they can, and nobody else can read what they send. Two computers sync while both are on.</p>
   {#if action.error}<p class="error" role="alert">{action.error}</p>{/if}
-  {#if sync?.removed}<Notice tone="problem">This computer was removed by another one. Its memories are still here, but no longer sync.</Notice>{/if}
+  {#if sync?.removed}<Notice tone="problem">This computer was removed by another one. Everything is still here, but no longer syncs.</Notice>{/if}
 
   {#if others.length}
     <ul class="rows" aria-label="Your computers">
@@ -67,7 +67,7 @@
     <div class="invite">
       <p>On your other computer, open Portable's settings, choose <strong>Enter a code</strong> and type:</p>
       <output class="code" aria-label="Code">{sync.invite.code}</output>
-      <p class="small muted">It works once, for the next {Math.max(1, Math.ceil(sync.invite.seconds / 60))} min. Each computer will get the other's memories.</p>
+      <p class="small muted">It works once, for the next {Math.max(1, Math.ceil(sync.invite.seconds / 60))} min. Each computer will get the other's memories, and its tools with your sign-ins.</p>
       <div><button onclick={() => act(api.cancelInvite)}>Cancel</button></div>
     </div>
   {:else if entering}
@@ -78,7 +78,7 @@
         <button class="primary" disabled={action.busy || !code.trim()}>{action.busy ? "Connecting…" : "Connect"}</button>
         <button type="button" onclick={() => (entering = false)}>Cancel</button>
       </div>
-      <p class="small muted">Each computer will get the other's memories.</p>
+      <p class="small muted">Each computer will get the other's memories, and its tools with your sign-ins.</p>
     </form>
   {:else if sync}
     <div class="row">
@@ -91,7 +91,7 @@
 {#if removing}
   <Confirm
     title="Remove {removing.name}?"
-    detail="It stops syncing with all of your computers, and keeps the memories it already has."
+    detail="It stops syncing with all of your computers, but keeps the memories and tool sign-ins it already has. If you've lost it, also sign Portable out on each service's own website."
     action="Remove"
     run={() => act(() => api.removeComputer(removing!.id))}
     close={() => (removing = null)}
@@ -100,7 +100,7 @@
 {#if leaving}
   <Confirm
     title="Stop syncing this computer?"
-    detail="It keeps the memories it already has. To sync again, you'd need a new code."
+    detail="It keeps its memories and tools. To sync again, you'd need a new code."
     action="Stop syncing"
     run={() => act(api.leaveComputers)}
     close={() => (leaving = false)}

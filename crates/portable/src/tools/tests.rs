@@ -143,6 +143,9 @@ fn keys_are_never_shown() {
 fn server(id: &str, tools: &[&str]) -> Server {
     let tool = |name: &&str| Tool::new(name.to_string(), "", serde_json::Map::new());
     Server {
+        uid: String::new(),
+        setup_version: Default::default(),
+        pass_version: Default::default(),
         id: id.into(),
         name: id.to_uppercase(),
         how: parse("https://example.com/mcp").unwrap().how,

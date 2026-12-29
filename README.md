@@ -56,9 +56,10 @@ does it. Turn it off on the Dreaming page, or remove an app under Settings to ne
 ### Several computers
 
 Under Settings, choose "Show a code" on one computer and "Enter a code" on another, or use
-`portable sync invite` and `portable sync join CODE`. From then on they have the same memories, and so
-do any others you add. They connect straight to each other where they can, so both have to be on at
-some point. Tools and connected apps aren't synced yet.
+`portable sync invite` and `portable sync join CODE`. From then on they have the same memories and
+tools, and so do any others you add. They connect straight to each other where they can, so both have to be on at
+some point. You stay signed in to your tools on each of them. Tools that are programs, and connected
+apps, stay on the computer you added them to.
 
 If you change a memory on two computers before they sync, the later change counts, the other stays in the memory's
 history, and dreaming sees both. Erasing a memory erases it on all of them.
@@ -111,10 +112,12 @@ as it may already have done something. A server without a built-in logo is shown
 website provides, fetched once when it connects and then kept.
 
 `sync` keeps computers level. Each has a log of what others may lack: revisions, erasures, what dreaming
-has considered, and which computers there are. They ask each other for whatever comes after the last
+has considered, tool servers, and which computers there are. They ask each other for whatever comes after the last
 number they saw. [iroh](https://github.com/n0-computer/iroh) connects them by their keys. If two change a
 memory at once, it has two branches, and `memory/storage.rs` picks the same one everywhere.
-Still to come, and planned in [docs/cloud.md](docs/cloud.md): our own lookup and relay servers. Until
+Many services accept each renewal of a sign-in only once, so computers take turns to renew one
+(`CredentialStore` in `tools/sign_in.rs`). A tool server that is a program is never shared, since that
+would let one computer decide what runs on another. Still to come, and planned in [docs/cloud.md](docs/cloud.md): our own lookup and relay servers. Until
 then it uses iroh's public ones, which are for development only.
 
 Two parts are for when Portable itself needs an AI:
@@ -146,7 +149,8 @@ memory requires the revision you read, so two agents can't silently overwrite ea
 - Syncing is off until you add another computer. What computers send each other is encrypted from one to the
   other. The servers that help them connect can't read it, but see their network addresses, and when and
   how much they send. A code to join lasts ten minutes and works once. A computer you remove gets
-  nothing new, but keeps what it has.
+  nothing new, but keeps what it has, including your sign-ins to tools. If it was lost or stolen, also
+  sign Portable out on each service's own website.
 - Memories are written by AI, so the web UI treats their text as untrusted: no HTML, no
   images, no connections to other sites.
 - Dreaming sends your memories to an AI app on this computer, and so to the company behind it, unless

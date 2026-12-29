@@ -5,6 +5,7 @@ use crate::{
     memory::{Draft, erase, settle},
     store::{NOW, Store, log, new_id},
     text::short,
+    tools::{Shared, read_shared, take_removal, take_shared},
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,10 @@ pub enum Entry {
     },
     /// Dreaming has thought about this revision.
     Tidied(String),
+    /// A tool server, with the user's sign-in or key.
+    Tool(Box<Shared>),
+    #[serde(rename = "tool_removed")]
+    ToolRemoved(String),
     /// Another of the user's computers.
     Computer {
         id: String,
@@ -122,6 +127,8 @@ fn entry(conn: &Connection, kind: &str, subject: String) -> Result<Option<Entry>
             )
             .optional()?
             .map(|name| Entry::Computer { id: subject, name }),
+        "tool" => read_shared(conn, &subject)?.map(|s| Entry::Tool(s.into())),
+        "tool_removed" => Some(Entry::ToolRemoved(subject)),
         "removed" => Some(Entry::Removed(subject)),
         _ => None,
     })
@@ -290,6 +297,8 @@ impl Store {
                             log(tx, "tidied", &id, &new_id())?;
                         }
                     }
+                    Entry::Tool(server) => take_shared(tx, *server)?,
+                    Entry::ToolRemoved(uid) => take_removal(tx, &uid)?,
                     Entry::Computer { id, name } => add_computer(tx, me, &id, &name)?,
                     Entry::Removed(id) => remove_computer(tx, &id)?,
                 }

@@ -2,13 +2,13 @@
 //! come back to an address of ours, which finishes the job.
 
 use super::{How, Servers, connection::Failure, known, note, update};
-use crate::{operation::Portable, store::Store, text};
+use crate::{operation::Portable, sync, text};
 use reqwest::{Url, redirect::Policy};
 use rmcp::transport::{
     AuthClient,
     auth::{
-        AuthError, AuthorizationManager, CredentialStore, InMemoryCredentialStore,
-        OAuthClientConfig, StoredCredentials,
+        AuthError, AuthorizationManager, CredentialRefreshGuard, CredentialStore,
+        InMemoryCredentialStore, OAuthClientConfig, StoredCredentials,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -32,8 +32,14 @@ pub struct Pass {
     secret: Option<String>,
 }
 
+impl PartialEq for Pass {
+    fn eq(&self, other: &Self) -> bool {
+        serde_json::to_value(self).ok() == serde_json::to_value(other).ok()
+    }
+}
+
 /// How a service knows an app that the user made there.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct OwnApp {
     /// What else it can be used for: the company, or just the one address.
     pub family: String,
@@ -205,9 +211,12 @@ async fn complete(p: &Portable, url: &str, attempt: Attempt) -> Result<()> {
     .map_err(|e| e.to_string())
 }
 
-/// Keeps a pass up to date in the database, as servers replace them often.
+/// Keeps a pass up to date in the database, as servers replace them often, and
+/// on the user's other computers. Many servers take each only once to renew
+/// it, and end the sign-in if they see it again. So computers take turns,
+/// starting from the newest one.
 struct Kept {
-    store: Arc<Store>,
+    p: Portable,
     id: String,
 }
 
@@ -218,23 +227,37 @@ fn broken(e: impl ToString) -> AuthError {
 #[async_trait::async_trait]
 impl CredentialStore for Kept {
     async fn load(&self) -> std::result::Result<Option<StoredCredentials>, AuthError> {
-        let mut servers = Servers::load(&self.store).map_err(broken)?;
+        let mut servers = Servers::load(&self.p.store).map_err(broken)?;
         let pass = servers.get(&self.id).ok().and_then(|s| s.pass.take());
         Ok(pass.and_then(|p| p.credentials))
     }
 
     async fn save(&self, credentials: StoredCredentials) -> std::result::Result<(), AuthError> {
-        self.set(Some(credentials))
+        self.set(Some(credentials))?;
+        // Before anyone else has a turn.
+        sync::pass_on(&self.p).await;
+        Ok(())
     }
 
     async fn clear(&self) -> std::result::Result<(), AuthError> {
         self.set(None)
     }
+
+    async fn acquire_refresh_guard(
+        &self,
+    ) -> std::result::Result<Option<CredentialRefreshGuard>, AuthError> {
+        let mut servers = Servers::load(&self.p.store).map_err(broken)?;
+        let Ok(server) = servers.get(&self.id) else {
+            return Ok(None);
+        };
+        let turn = sync::turn(&self.p, &server.uid).await;
+        Ok(Some(CredentialRefreshGuard::new(turn)))
+    }
 }
 
 impl Kept {
     fn set(&self, credentials: Option<StoredCredentials>) -> std::result::Result<(), AuthError> {
-        update(&self.store, |servers| {
+        update(&self.p.store, |servers| {
             // It may have been removed meanwhile.
             if let Ok(server) = servers.get(&self.id) {
                 server.pass.get_or_insert_default().credentials = credentials;
@@ -270,7 +293,7 @@ pub async fn client(
     let connect = async {
         let mut manager = AuthorizationManager::new(url.as_str()).await?;
         manager.set_credential_store(Kept {
-            store: p.store.clone(),
+            p: p.clone(),
             id: id.into(),
         });
         if !manager.initialize_from_store().await? {

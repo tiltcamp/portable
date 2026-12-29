@@ -11,14 +11,15 @@ use crate::{
     operation::{Nothing, Operation, Portable, op},
     store::Store,
     text::hex,
+    tools,
 };
 use iroh::{Endpoint, SecretKey, address_lookup::memory::MemoryLookup};
-use link::{Call, Invite};
+use link::{Call, Invite, Turn};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, SystemTime},
 };
@@ -69,7 +70,7 @@ pub static OPERATIONS: &[Operation] = &[
         Code,
         Admin,
         [],
-        "Join the computer that shows this code. Each gets the other's memories.",
+        "Join the computer that shows this code. Each gets the other's memories and tools.",
         async |p, i| {
             let joined = link::join(&p, &i.code).await;
             if joined.is_err() && p.store.computers()?.is_empty() {
@@ -168,6 +169,8 @@ pub struct State {
     trouble: Mutex<BTreeMap<String, String>>,
     /// Whether another computer removed this one.
     removed: Mutex<bool>,
+    /// Who is renewing which sign-in, if this computer gives out the turns.
+    turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// For tests: where the others are, instead of asking on the internet.
     nearby: Option<MemoryLookup>,
 }
@@ -186,12 +189,18 @@ impl Default for State {
             invite: Default::default(),
             trouble: Default::default(),
             removed: Default::default(),
+            turns: Default::default(),
             nearby: None,
         }
     }
 }
 
 impl State {
+    fn slot(&self, what: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        turns.entry(what.into()).or_default().clone()
+    }
+
     fn invite(&self) -> MutexGuard<'_, Option<Invite>> {
         self.invite.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -270,6 +279,49 @@ async fn round(p: &Portable) -> Result<bool> {
     Ok(all)
 }
 
+/// The others that answered the last time, so that nobody waits for one that is off.
+fn reachable(p: &Portable) -> Vec<String> {
+    let computers = p.store.computers().unwrap_or_default();
+    let trouble = p.sync.trouble();
+    let fine = computers
+        .into_iter()
+        .filter(|c| c.synced_at.is_some() && !trouble.contains_key(&c.id));
+    fine.map(|c| c.id).collect()
+}
+
+/// Brings the others that are on level with this one, now rather than soon.
+pub async fn pass_on(p: &Portable) {
+    let others = reachable(p);
+    let calls = others
+        .iter()
+        .map(|c| tokio::time::timeout(link::BRIEFLY, link::call(p, c)));
+    futures::future::join_all(calls).await;
+}
+
+/// A turn at renewing a sign-in, with the newest one in hand. The first of the
+/// computers that are on gives them out.
+pub async fn turn(p: &Portable, what: &str) -> Turn {
+    let mut others = reachable(p);
+    others.sort();
+    let me = match others.is_empty() {
+        true => String::new(),
+        false => identity(&p.store).map_or(String::new(), |k| k.public().to_string()),
+    };
+    let mut turn = None;
+    for other in others.iter().filter(|o| **o < me) {
+        turn = link::turn(p, other, what).await.ok();
+        if turn.is_some() {
+            break;
+        }
+    }
+    let turn = match turn {
+        Some(turn) => turn,
+        None => Turn::Here(p.sync.slot(what).lock_owned().await),
+    };
+    pass_on(p).await;
+    turn
+}
+
 /// Whether this computer should wait longer before dreaming, so that two don't
 /// both do it.
 pub fn ahead(p: &Portable) -> Result<i64> {
@@ -289,6 +341,8 @@ pub async fn watch(p: Portable) {
             link::close(&p).await;
         }
         let reached = alone || round(&p).await.unwrap_or(false);
+        let p2 = p.clone();
+        tokio::spawn(async move { tools::catch_up(&p2).await });
         // One that was just added, or is waking up, may be a moment away.
         quick = if reached { 0 } else { quick + 1 };
         let wait = if (1..5).contains(&quick) {

@@ -6,12 +6,17 @@ mod activity;
 mod connection;
 mod how;
 mod icon;
+mod shared;
 mod sign_in;
 #[cfg(test)]
 mod tests;
 
 pub use activity::close as close_activity;
 pub use connection::{Running, stop_unused};
+pub use shared::{
+    Shared, catch_up, prepare as prepare_shared, read as read_shared, take as take_shared,
+    take_removal,
+};
 pub use sign_in::{PATH as SIGNED_IN, finish as finish_sign_in};
 
 use crate::{
@@ -50,6 +55,9 @@ struct Servers(Vec<Server>);
 struct Server {
     /// Goes in front of its tools' names, so it never changes.
     id: String,
+    /// What it is known by on all of the user's computers.
+    #[serde(default)]
+    uid: String,
     name: String,
     how: How,
     on: bool,
@@ -67,6 +75,10 @@ struct Server {
     /// Whether it is waiting for the user to sign in.
     #[serde(default)]
     signed_out: bool,
+    #[serde(default)]
+    setup_version: shared::Version,
+    #[serde(default)]
+    pass_version: shared::Version,
 }
 
 impl Servers {
@@ -83,7 +95,7 @@ impl Servers {
 }
 
 fn update(store: &Store, change: impl FnOnce(&mut Servers) -> Result<()>) -> Result<()> {
-    store.update_setting(SETTING, change)
+    shared::change(store, change)
 }
 
 /// Notes how a server last answered. It may have been removed meanwhile.
@@ -599,6 +611,7 @@ async fn connect(p: &Portable, name: &str, how: How, app: Option<GivenApp>) -> R
     let server_how = how.clone();
     let server = Server {
         id: id.clone(),
+        uid: String::new(),
         name,
         how,
         on: true,
@@ -608,6 +621,8 @@ async fn connect(p: &Portable, name: &str, how: How, app: Option<GivenApp>) -> R
         pass: None,
         own,
         signed_out: attempt.is_some(),
+        setup_version: Default::default(),
+        pass_version: Default::default(),
     };
     let mut shown = server.to_json();
     update(&p.store, |servers| {

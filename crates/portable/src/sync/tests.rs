@@ -1,5 +1,5 @@
 use super::{State, identity, link, log, round};
-use crate::operation::testing::Test;
+use crate::operation::testing::{Test, wait};
 use iroh::address_lookup::memory::MemoryLookup;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -22,6 +22,24 @@ fn computers<const N: usize>() -> [Test; N] {
         }
     }
     all
+}
+
+/// Computers that can really connect, but only within this one.
+fn nearby<const N: usize>() -> [Test; N] {
+    let nearby = MemoryLookup::new();
+    std::array::from_fn(|n| {
+        let mut t = Test::new();
+        t.portable.sync = Arc::new(State {
+            name: format!("Computer {n}"),
+            nearby: Some(nearby.clone()),
+            ..State::default()
+        });
+        t
+    })
+}
+
+fn go(t: &Test) -> bool {
+    wait(round(&t.portable)).unwrap()
 }
 
 async fn meet(a: &Test, b: &Test) {
@@ -190,26 +208,161 @@ fn what_another_computer_sends_is_checked() {
     }
 }
 
-/// With real connections, but only within this computer.
+fn tools(t: &Test) -> Value {
+    t.owner("tool.list", json!({}))["servers"].clone()
+}
+
+/// A stand-in for a tool server on the web, already added.
+fn shared(uid: &str, url: &str) -> Value {
+    json!({ "tool": {
+        "uid": uid,
+        "setup": { "name": "Weather", "url": url, "headers": { "X-Key": "k" }, "on": true,
+                   "off": [], "own": null },
+        "setup_version": [1, "a"], "pass": null, "pass_version": [0, ""],
+    } })
+}
+
+fn tell(t: &Test, from: &Test, entry: Value) {
+    let batch = serde_json::from_value(json!({ "entries": [entry], "upto": 1 })).unwrap();
+    let store = &t.portable.store;
+    store.take(&id(t), &id(from), batch).unwrap();
+}
+
+#[test]
+fn tool_servers_are_shared_and_removed_everywhere() {
+    let [a, b] = computers();
+    let (first, second) = (
+        "01890000-0000-7000-8000-000000000001",
+        "01890000-0000-7000-8000-000000000002",
+    );
+    // The same one, added on each before they met.
+    tell(&a, &b, shared(second, "https://example.com/mcp"));
+    tell(&b, &a, shared(first, "https://example.com/mcp"));
+    tell(
+        &a,
+        &b,
+        shared(
+            "01890000-0000-7000-8000-000000000003",
+            "https://example.org/mcp",
+        ),
+    );
+    sync(&a, &b);
+    sync(&a, &b);
+    assert_eq!(tools(&a).as_array().unwrap().len(), 2);
+    assert_eq!(tools(&b).as_array().unwrap().len(), 2);
+
+    a.owner("tool.switch", json!({ "server": "weather", "on": false }));
+    sync(&a, &b);
+    let off = |t: &Test| {
+        let all = tools(t);
+        let all = all.as_array().unwrap();
+        all.iter().filter(|s| s["on"] == false).count()
+    };
+    assert_eq!((off(&a), off(&b)), (1, 1));
+    for server in tools(&b).as_array().unwrap() {
+        b.owner("tool.remove", json!({ "server": server["id"] }));
+    }
+    sync(&a, &b);
+    assert_eq!((tools(&a), tools(&b)), (json!([]), json!([])));
+    // Not even by one that missed it.
+    tell(&a, &b, shared(first, "https://example.com/mcp"));
+    assert_eq!(tools(&a), json!([]));
+}
+
+#[test]
+fn another_computer_cannot_choose_what_runs_here() {
+    let [a, b] = computers();
+    for url in ["/bin/sh", "file:///bin/sh", "sh -c id", ""] {
+        let entry = shared("01890000-0000-7000-8000-000000000001", url);
+        let batch = json!({ "entries": [entry], "upto": 1 });
+        let batch = serde_json::from_value(batch).unwrap();
+        let taken = a.portable.store.take(&id(&a), &id(&b), batch);
+        assert!(taken.is_err(), "{url}");
+    }
+    assert_eq!(tools(&a), json!([]));
+}
+
+/// Stops the program when a test ends, however it ends.
+struct Stopped(std::process::Child);
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The server in this one takes each pass only once to renew it, as many do.
+#[test]
+fn a_sign_in_works_on_every_computer() {
+    #[allow(deprecated, reason = "the same as the server")]
+    let ring = rustls::crypto::ring::default_provider();
+    let _ = ring.install_default();
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/sample-tools.mjs"
+    );
+    let sample = std::process::Command::new("node")
+        .args([script, "--web", "0"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("node, from mise");
+    let mut sample = Stopped(sample);
+    let mut url = String::new();
+    let mut said = std::io::BufReader::new(sample.0.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut said, &mut url).unwrap();
+    let url = url.trim();
+    let get = |url: &str| {
+        let mut answer = ureq::get(url).call().unwrap();
+        answer.body_mut().read_to_string().unwrap()
+    };
+
+    let [a, b] = nearby();
+    let code = a.owner("sync.invite", json!({}))["invite"]["code"].clone();
+    b.owner("sync.join", json!({ "code": code }));
+    let level = || {
+        go(&a);
+        assert!(go(&b));
+    };
+    level();
+    let added = a.owner("tool.add", json!({ "what": url, "name": "Weather" }));
+    let page = get(added["sign_in_url"].as_str().unwrap());
+    let back = page.split("href=\"").nth(1).unwrap();
+    let back = back.split('"').next().unwrap().replace("&amp;", "&");
+    let query = back.split_once('?').unwrap().1;
+    assert!(wait(crate::tools::finish_sign_in(&a.portable, query)));
+    level();
+    wait(crate::tools::catch_up(&b.portable)).unwrap();
+    assert_eq!(tools(&b)[0]["tools"].as_array().unwrap().len(), 3);
+
+    let forecast = async |t: &Test| {
+        let request = json!({ "name": "weather__forecast", "arguments": { "place": "Leith" } });
+        let request = serde_json::from_value(request).unwrap();
+        let owner = crate::operation::testing::agent("Agent");
+        let result = crate::tools::call(&t.portable, &owner, request).await;
+        let result = json!(result.unwrap());
+        assert!(result.to_string().contains("light rain"), "{result}");
+    };
+    // One after the other, and then both at once.
+    for t in [&a, &b, &a] {
+        get(&url.replace("/mcp", "/expire"));
+        wait(forecast(t));
+    }
+    for _ in 0..3 {
+        get(&url.replace("/mcp", "/expire"));
+        wait(async { futures::join!(forecast(&a), forecast(&b)) });
+    }
+}
+
 #[test]
 fn computers_join_with_a_code_and_can_be_removed() {
-    let nearby = MemoryLookup::new();
-    let [a, b, c] = std::array::from_fn(|n| {
-        let mut t = Test::new();
-        t.portable.sync = Arc::new(State {
-            name: format!("Computer {n}"),
-            nearby: Some(nearby.clone()),
-            ..State::default()
-        });
-        t
-    });
+    let [a, b, c] = nearby();
     let names = |t: &Test| -> Vec<String> {
         let computers = t.portable.store.computers().unwrap();
         let mut names: Vec<_> = computers.into_iter().map(|c| c.name).collect();
         names.sort();
         names
     };
-    let go = |t: &Test| crate::operation::testing::wait(round(&t.portable)).unwrap();
     a.add("Tea", "Oolong");
     b.add("Cake", "Lemon");
 

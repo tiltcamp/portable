@@ -72,7 +72,7 @@ computer can remove another. A removed one gets nothing new but keeps what it ha
 | | |
 |---|---|
 | Memories, with history, deletions and erasures | Yes (built) |
-| Tool servers on the web | Planned, but sign in on each computer. Many services replace the sign-in each time it is renewed, so sharing one would sign the other computer out |
+| Tool servers on the web, with keys and sign-ins | Yes (built) |
 | Tool servers that are programs | No. They may not be installed there |
 | Connected apps, activity log, AI choices | No. They belong to one computer |
 
@@ -82,6 +82,11 @@ computer can remove another. A removed one gets nothing new but keeps what it ha
 - dreaming is given both, to combine them or ask;
 - a change beats a deletion, the user's or an app's words beat dreaming's, and an erasure beats
   everything.
+
+**Sign-ins (built).** Many services accept each renewal of a sign-in only once, and may end it if they
+see an old one again. So computers take turns: get the newest from the others, renew it, and pass it on
+before the next turn. That can fail only if one renewed it, went off before the other came on, and the
+other then needs it. It heals when the first is back, or by signing in once on either. Step 4 removes this too.
 
 Computers take turns to dream, and tell each other what has been considered.
 
@@ -119,8 +124,8 @@ with it, so this can't be end-to-end encrypted. What we can do is not keep the k
 - So a copy of our database is unreadable. Someone who controlled the running server could read what
   passes through while they did.
 
-Dreaming can't run there, and neither can tool servers that are programs. Tool sign-ins would have to
-be made for the hosted copy separately, for the same reason as in step 2.
+Dreaming can't run there, and neither can tool servers that are programs. Tool
+sign-ins are renewed in turns with the user's computers, as in step 2.
 
 ## To prove before relying on it
 

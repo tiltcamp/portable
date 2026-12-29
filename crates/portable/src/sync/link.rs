@@ -23,11 +23,16 @@ use tokio_util::sync::CancellationToken;
 
 /// Goes up when older versions could no longer follow.
 const SYNC: &[u8] = b"portable/sync/1";
+/// Taking turns to renew a sign-in.
+const TURN: &[u8] = b"portable/turn/1";
 const JOIN: &[u8] = b"portable/join/1";
 /// Several times the largest batch.
 const LARGEST: u32 = 8 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(30);
 const TO_CONNECT: Duration = Duration::from_secs(10);
+/// When an app is waiting for an answer.
+pub const BRIEFLY: Duration = Duration::from_secs(4);
+const LONGEST_TURN: Duration = Duration::from_secs(60);
 const INVITE: Duration = Duration::from_secs(10 * 60);
 
 /// Why a connection was refused.
@@ -142,8 +147,10 @@ fn builder(p: &Portable, key: SecretKey) -> Builder {
     builder.secret_key(key)
 }
 
-async fn bind(p: &Portable, key: SecretKey, protocol: &[u8]) -> Result<Endpoint> {
-    let endpoint = builder(p, key).alpns(vec![protocol.to_vec()]).bind();
+async fn bind(p: &Portable, key: SecretKey, protocols: &[&[u8]]) -> Result<Endpoint> {
+    let endpoint = builder(p, key)
+        .alpns(protocols.iter().map(|a| a.to_vec()).collect())
+        .bind();
     let endpoint = endpoint.await.map_err(problem)?;
     if let Some(known) = &p.sync.nearby {
         let port = |a: &std::net::SocketAddr| a.is_ipv4().then_some(a.port());
@@ -163,7 +170,7 @@ async fn endpoint(p: &Portable) -> Result<Endpoint> {
     if let Some(endpoint) = &*slot {
         return Ok(endpoint.clone());
     }
-    let endpoint = bind(p, identity(&p.store)?, SYNC).await?;
+    let endpoint = bind(p, identity(&p.store)?, &[SYNC, TURN]).await?;
     *slot = Some(endpoint.clone());
     let (p, listening) = (p.clone(), endpoint.clone());
     tokio::spawn(async move {
@@ -203,6 +210,14 @@ async fn answer(p: &Portable, connection: &Connection) -> Result<()> {
     }
     let streams = timeout(PATIENCE, connection.accept_bi()).await;
     let (mut to, mut from) = streams.map_err(problem)?.map_err(problem)?;
+    if connection.alpn() == TURN {
+        let what: String = read(&mut from, 4096).await?;
+        let _turn = p.sync.slot(&what).lock_owned().await;
+        write(&mut to, &"yours").await?;
+        // Until they hang up, or seem to have forgotten.
+        let _ = timeout(LONGEST_TURN, connection.closed()).await;
+        return Ok(());
+    }
     let me = identity(&p.store)?.public().to_string();
     exchange(&p.store, &me, &p.sync.name, &other, &mut to, &mut from).await?;
     p.sync.trouble().remove(&other);
@@ -242,6 +257,34 @@ pub async fn call(p: &Portable, other: &str) -> Result<Call> {
     }
     connection.close(0u32.into(), b"done");
     result.map(|()| Call::Synced)
+}
+
+/// Held while renewing a sign-in. Letting go gives the next one a turn.
+pub enum Turn {
+    Here(#[allow(dead_code, reason = "held")] tokio::sync::OwnedMutexGuard<()>),
+    There(Connection),
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if let Turn::There(connection) = self {
+            connection.close(0u32.into(), b"done");
+        }
+    }
+}
+
+/// Waits for a turn that another computer gives out.
+pub async fn turn(p: &Portable, other: &str, what: &str) -> Result<Turn> {
+    let id = super::log::check_computer(other)?;
+    let endpoint = endpoint(p).await?;
+    let connection = timeout(BRIEFLY, endpoint.connect(id, TURN)).await;
+    let connection = connection.map_err(problem)?.map_err(problem)?;
+    let turn = Turn::There(connection.clone());
+    let (mut to, mut from) = connection.open_bi().await.map_err(problem)?;
+    write(&mut to, &what).await?;
+    read::<String>(&mut from, 4096).await?;
+    // The streams end here, but the turn lasts as long as the connection.
+    Ok(turn)
 }
 
 /// Letters and digits that can't be mistaken for each other.
@@ -326,7 +369,7 @@ impl Invite {
 pub async fn invite(p: &Portable) -> Result<Invite> {
     let code = new_code()?;
     let secret = plain(&code)?;
-    let meeting = bind(p, meeting_key(&secret), JOIN).await?;
+    let meeting = bind(p, meeting_key(&secret), &[JOIN]).await?;
     let invite = Invite {
         code,
         until: SystemTime::now() + INVITE,

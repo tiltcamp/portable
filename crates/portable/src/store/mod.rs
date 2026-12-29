@@ -113,12 +113,7 @@ impl Store {
         self.write(|tx| {
             let mut value = read_setting(tx, name)?;
             change(&mut value)?;
-            tx.execute(
-                "INSERT INTO settings VALUES (?1, ?2)
-                 ON CONFLICT(name) DO UPDATE SET value = excluded.value",
-                [name, &serde_json::to_string(&value).expect("plain data")],
-            )?;
-            Ok(())
+            write_setting(tx, name, &value)
         })
     }
 
@@ -146,9 +141,19 @@ pub fn log(tx: &Transaction, kind: &str, subject: &str, arrived: &str) -> Result
     Ok(added > 0)
 }
 
+/// Notes that something which can change has done so.
+pub fn log_again(tx: &Transaction, kind: &str, subject: &str) -> Result<()> {
+    tx.execute(
+        "DELETE FROM log WHERE kind = ?1 AND subject = ?2",
+        [kind, subject],
+    )?;
+    log(tx, kind, subject, &new_id())?;
+    Ok(())
+}
+
 /// Fails rather than fall back to the default if it can't be read, or the next
 /// change would replace everything in it.
-fn read_setting<T: DeserializeOwned + Default>(conn: &Connection, name: &str) -> Result<T> {
+pub fn read_setting<T: DeserializeOwned + Default>(conn: &Connection, name: &str) -> Result<T> {
     let text: Option<String> = conn
         .query_row("SELECT value FROM settings WHERE name = ?1", [name], |r| {
             r.get(0)
@@ -159,6 +164,15 @@ fn read_setting<T: DeserializeOwned + Default>(conn: &Connection, name: &str) ->
             .map_err(|e| Error::Failed(format!("can't read the setting \"{name}\": {e}"))),
         None => Ok(T::default()),
     }
+}
+
+pub fn write_setting(tx: &Transaction, name: &str, value: &impl Serialize) -> Result<()> {
+    tx.execute(
+        "INSERT INTO settings VALUES (?1, ?2)
+         ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+        [name, &serde_json::to_string(value).expect("plain data")],
+    )?;
+    Ok(())
 }
 
 /// Time-ordered and globally unique, so ids stay valid on every computer.

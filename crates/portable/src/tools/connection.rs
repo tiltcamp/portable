@@ -98,6 +98,11 @@ impl Running {
         Ok(connection)
     }
 
+    /// Which servers there are connections to.
+    pub fn open(&self) -> Vec<String> {
+        self.slots().keys().cloned().collect()
+    }
+
     pub async fn keep(&self, id: &str, connection: Connection) {
         *self.slot(id).lock().await = Some(Arc::new(connection));
     }
@@ -113,7 +118,7 @@ impl Running {
 
     /// Anything still waiting for an answer gets an error instead.
     pub async fn stop_all(&self) {
-        let ids: Vec<_> = self.slots().keys().cloned().collect();
+        let ids = self.open();
         join_all(ids.iter().map(|id| self.stop(id))).await;
     }
 }
