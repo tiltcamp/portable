@@ -20,10 +20,6 @@ use std::{
 
 /// Where browsers come back to.
 pub const PATH: &str = "/signed-in";
-/// The public page that says who Portable is, `sites/id`. Services
-/// that let in apps by such a page know Portable by this address, so it can
-/// never change.
-const ID_PAGE: &str = "https://id.useportable.app/client.json";
 /// Long enough to find a password, or make an account.
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 type Result<T> = std::result::Result<T, String>;
@@ -86,8 +82,6 @@ pub async fn prepare(
         let mut manager = AuthorizationManager::new(address).await?;
         manager.set_credential_store(received.clone());
         let found = manager.resolve_metadata_from_challenge(challenge).await?;
-        let pages = "client_id_metadata_document_supported";
-        let reads_pages = found.metadata.additional_fields.get(pages) == Some(&true.into());
         manager.set_metadata(found.metadata);
         // Some list everything there is, which is more than they need.
         let enough = known().into_iter().find(|k| k.url == address);
@@ -100,12 +94,6 @@ pub async fn prepare(
             Some(own) => {
                 let mut us = OAuthClientConfig::new(&own.id, back(p));
                 us.client_secret = own.secret.clone();
-                manager.configure_client(us.clone())?;
-                us
-            }
-            // They can then tell the user that it is Portable who asks.
-            None if reads_pages && id_page_is_up().await => {
-                let us = OAuthClientConfig::new(ID_PAGE, back(p));
                 manager.configure_client(us.clone())?;
                 us
             }
@@ -143,16 +131,6 @@ pub async fn prepare(
         Ok(url) if matches!(url.scheme(), "https" | "http") => Ok(attempt),
         _ => Err("it gave an address for signing in that isn't one".into()),
     }
-}
-
-/// Services have to read it, so without it we register with them instead.
-async fn id_page_is_up() -> bool {
-    if cfg!(test) {
-        return true;
-    }
-    let work = async { reqwest::get(ID_PAGE).await?.error_for_status() };
-    let answer = tokio::time::timeout(Duration::from_secs(5), work).await;
-    matches!(answer, Ok(Ok(_)))
 }
 
 impl Attempts {

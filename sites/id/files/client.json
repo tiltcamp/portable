@@ -3,8 +3,7 @@
   "client_name": "Portable",
   "client_uri": "https://useportable.app",
   "logo_uri": "https://id.useportable.app/icon.png",
-  "application_type": "native",
-  "redirect_uris": ["http://127.0.0.1:7678/signed-in", "http://127.0.0.1/signed-in"],
+  "redirect_uris": ["https://id.useportable.app/signed-in"],
   "grant_types": ["authorization_code", "refresh_token"],
   "response_types": ["code"],
   "token_endpoint_auth_method": "none"

@@ -2,8 +2,6 @@
 //   node sample-tools.mjs               over standard input
 //   node sample-tools.mjs --web <port>  over HTTP, for those who sign in first
 //   node sample-tools.mjs --web <port> --own-app   and only with an app they made there
-//   node sample-tools.mjs --web <port> --id-page   or only with an ID page, which it reads from sites/id
-import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
@@ -33,8 +31,6 @@ function reply(message) {
 function web(port) {
   const codes = new Map();
   const own = process.argv.includes("--own-app");
-  const page = process.argv.includes("--id-page") && JSON.parse(readFileSync(new URL("../sites/id/files/client.json", import.meta.url), "utf8"));
-  const isPage = (id) => id === page.client_id && page.token_endpoint_auth_method === "none";
   let access, refresh, clientSecret = own ? "sample-secret" : undefined, refreshes = 0;
   const server = createServer(async (request, response) => {
     let body = "";
@@ -47,15 +43,13 @@ function web(port) {
     };
     if (pathname === "/.well-known/oauth-protected-resource") return send(200, { resource: `${base}/mcp`, authorization_servers: [base] });
     if (pathname === "/.well-known/oauth-authorization-server")
-      return send(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, ...(page && { client_id_metadata_document_supported: true }), ...(own ? {} : { registration_endpoint: `${base}/register` }),
+      return send(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, ...(own ? {} : { registration_endpoint: `${base}/register` }),
         response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"] });
-    if (pathname === "/register" && page) return send(403, { error: "access_denied" });
     if (pathname === "/register" && !own) {
       clientSecret = randomUUID();
       return send(201, { ...JSON.parse(body), client_id: "portable", client_secret: clientSecret });
     }
     if (pathname === "/authorize") {
-      if (page && !(isPage(query.get("client_id")) && page.redirect_uris.includes(query.get("redirect_uri")))) return send(400, { error: "invalid_client" });
       const code = randomUUID();
       codes.set(code, query.get("code_challenge"));
       const back = (answer) => `${query.get("redirect_uri")}?${new URLSearchParams({ ...answer, state: query.get("state") })}`.replaceAll("&", "&amp;");
@@ -65,7 +59,6 @@ function web(port) {
       const form = new URLSearchParams(body);
       const basic = Buffer.from((request.headers.authorization ?? "").replace("Basic ", ""), "base64").toString().split(":")[1];
       if ((form.get("client_secret") ?? basic) !== clientSecret) return send(401, { error: "invalid_client" });
-      if (page && !isPage(form.get("client_id"))) return send(401, { error: "invalid_client" });
       const proof = createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url");
       const good = form.get("grant_type") === "refresh_token" ? form.get("refresh_token") === refresh : codes.get(form.get("code")) === proof;
       if (!good) return send(400, { error: "invalid_grant" });
