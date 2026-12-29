@@ -13,13 +13,14 @@ use crate::{
     text::hex,
     tools,
 };
-use iroh::{Endpoint, SecretKey, address_lookup::memory::MemoryLookup};
+use iroh::{Endpoint, RelayUrl, SecretKey, address_lookup::memory::MemoryLookup};
 use link::{Call, Invite, Turn};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
+    net::SocketAddr,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime},
 };
@@ -178,6 +179,12 @@ pub struct State {
     removed: Mutex<bool>,
     /// Who is renewing which sign-in, if this computer gives out the turns.
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Where computers meet. Empty means those of iroh's makers.
+    relays: Vec<RelayUrl>,
+    /// Held by whoever is sending through a relay.
+    pace: tokio::sync::Mutex<()>,
+    /// Where the others were when last connected to directly.
+    last_seen: Mutex<HashMap<String, SocketAddr>>,
     /// For tests: where the others are, instead of asking on the internet.
     nearby: Option<MemoryLookup>,
     /// For tests: as if syncing took forever.
@@ -201,6 +208,9 @@ impl Default for State {
             missing: Default::default(),
             removed: Default::default(),
             turns: Default::default(),
+            relays: Default::default(),
+            pace: Default::default(),
+            last_seen: Default::default(),
             nearby: None,
             #[cfg(test)]
             stuck: Default::default(),
@@ -216,6 +226,10 @@ impl State {
 
     fn invite(&self) -> MutexGuard<'_, Option<Invite>> {
         self.invite.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn last_seen(&self) -> MutexGuard<'_, HashMap<String, SocketAddr>> {
+        self.last_seen.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn missing(&self) -> MutexGuard<'_, HashMap<String, Instant>> {

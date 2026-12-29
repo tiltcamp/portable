@@ -12,7 +12,7 @@ use crate::{
     tools::{Shared, read_shared, take_shared},
 };
 use iroh::{
-    Endpoint, EndpointId, RelayMode, SecretKey,
+    Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMode, SecretKey, TransportAddr, Watcher,
     endpoint::{Builder, Connection, ConnectionError, presets},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -35,6 +35,13 @@ const TO_CONNECT: Duration = Duration::from_secs(10);
 pub const BRIEFLY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 4 });
 /// A sign-in is far smaller.
 const LARGEST_PASS: u32 = 256 * 1024;
+/// How much goes through a relay in a second. Relays hold up whoever sends more,
+/// and then sign-ins would have to wait as well.
+const GENTLY: u32 = 64 * 1024;
+const PIECE: usize = 16 * 1024;
+/// iroh takes most of a minute to give up on a relay.
+const RELAY_GONE: Duration = Duration::from_secs(3);
+const RELAY_FOUND: Duration = Duration::from_secs(5);
 const LONGEST_TURN: Duration = Duration::from_secs(60);
 const INVITE: Duration = Duration::from_secs(10 * 60);
 
@@ -61,33 +68,57 @@ enum Message {
     Kept,
 }
 
+/// Leaves room for others on a relay.
+pub struct Pace<'a>(&'a Portable, &'a Connection);
+
+impl Pace<'_> {
+    async fn rest(&self, sent: usize) {
+        let paths = self.1.paths();
+        if paths.iter().any(|path| path.is_selected() && !path.is_ip()) {
+            // Everything that this computer sends counts together.
+            let _alone = self.0.sync.pace.lock().await;
+            tokio::time::sleep(Duration::from_secs(1) * sent as u32 / GENTLY).await;
+        }
+    }
+}
+
 async fn write(to: &mut (impl AsyncWrite + Unpin), message: &impl Serialize) -> Result<()> {
+    write_gently(to, message, None).await
+}
+
+async fn write_gently(
+    to: &mut (impl AsyncWrite + Unpin),
+    message: &impl Serialize,
+    pace: Option<&Pace<'_>>,
+) -> Result<()> {
     let text = serde_json::to_vec(message).expect("plain data");
-    let work = async {
-        to.write_u32(text.len() as u32).await?;
-        to.write_all(&text).await?;
-        to.flush().await
-    };
-    timeout(PATIENCE, work)
-        .await
-        .map_err(problem)?
-        .map_err(problem)
+    let size = (text.len() as u32).to_be_bytes();
+    for piece in std::iter::once(&size[..]).chain(text.chunks(PIECE)) {
+        let work = async {
+            to.write_all(piece).await?;
+            to.flush().await
+        };
+        let done = timeout(PATIENCE, work).await;
+        done.map_err(problem)?.map_err(problem)?;
+        if let Some(pace) = pace {
+            pace.rest(piece.len()).await;
+        }
+    }
+    Ok(())
 }
 
 async fn read<T: DeserializeOwned>(from: &mut (impl AsyncRead + Unpin), most: u32) -> Result<T> {
-    let work = async {
-        let size = from.read_u32().await?;
-        if size > most {
-            return Err(std::io::Error::other("the other computer sent too much"));
-        }
-        let mut text = vec![0; size as usize];
-        from.read_exact(&mut text).await?;
-        Ok(text)
-    };
-    let text = timeout(PATIENCE, work)
-        .await
-        .map_err(problem)?
-        .map_err(problem)?;
+    let size = timeout(PATIENCE, from.read_u32()).await;
+    let size = size.map_err(problem)?.map_err(problem)?;
+    if size > most {
+        return Err(Error::Failed("the other computer sent too much".into()));
+    }
+    let mut text = vec![0; size as usize];
+    // A lot may take a while, as long as it keeps coming.
+    for piece in text.chunks_mut(PIECE) {
+        let done = timeout(PATIENCE, from.read_exact(piece)).await;
+        done.map_err(problem)?.map_err(problem)?;
+    }
     serde_json::from_slice(&text)
         .map_err(|_| Error::Failed("the other computer has a different version".into()))
 }
@@ -100,6 +131,7 @@ pub async fn exchange(
     other: &str,
     mut to: impl AsyncWrite + Unpin,
     mut from: impl AsyncRead + Unpin,
+    pace: Option<Pace<'_>>,
 ) -> Result<()> {
     let unexpected = || Error::Failed("the other computer said something unexpected".into());
     let hello = Message::Hello {
@@ -117,7 +149,7 @@ pub async fn exchange(
     let sending = async {
         while let Some(batch) = tokio::task::block_in_place(|| store.log_after(after))? {
             after = batch.upto;
-            write(&mut to, &Message::Batch(batch)).await?;
+            write_gently(&mut to, &Message::Batch(batch), pace.as_ref()).await?;
         }
         write(&mut to, &Message::End).await
     };
@@ -139,12 +171,24 @@ pub async fn exchange(
 }
 
 fn builder(p: &Portable, key: SecretKey) -> Builder {
+    let ours = &p.sync.relays;
     let builder = match &p.sync.nearby {
+        _ if !ours.is_empty() => {
+            let all = ours.iter().map(|url| RelayConfig::new(url.clone(), None));
+            let builder =
+                Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(all.collect()));
+            // Tests have certificates of their own, and are about the relay.
+            #[cfg(test)]
+            let builder = builder
+                .ca_tls_config(iroh_relay::tls::CaTlsConfig::insecure_skip_verify())
+                .clear_ip_transports();
+            builder
+        }
         Some(known) => Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .address_lookup(known.clone()),
-        // TODO before a release: our own lookup and relay. The makers of iroh
-        // offer theirs for development only.
+        // TODO before a release: our own relays. The makers of iroh offer theirs
+        // for development only.
         None => Endpoint::builder(presets::N0),
     };
     builder.secret_key(key)
@@ -175,6 +219,64 @@ async fn endpoint(p: &Portable) -> Result<Endpoint> {
     }
     let endpoint = bind(p, identity(&p.store)?, &[SYNC, TURN]).await?;
     *slot = Some(endpoint.clone());
+    listen(p, &endpoint);
+    tokio::spawn(stay_reachable(p.clone(), endpoint.clone()));
+    Ok(endpoint)
+}
+
+/// Starts afresh when the relay goes away, which finds one that works at once.
+async fn stay_reachable(p: Portable, mut endpoint: Endpoint) {
+    let mut wait = RELAY_GONE;
+    loop {
+        let mut relays = endpoint.home_relay_status();
+        // Only one that worked can go away.
+        tokio::select! {
+            _ = endpoint.online() => {}
+            _ = endpoint.closed() => return,
+        }
+        while relays.get().iter().any(|r| r.is_connected()) {
+            if relays.updated().await.is_err() {
+                return;
+            }
+        }
+        if timeout(wait, endpoint.online()).await.is_ok() {
+            wait = RELAY_GONE;
+            continue;
+        }
+        if endpoint.is_closed() {
+            return;
+        }
+        // Without any, computers on the same network can still use the old one.
+        wait = (wait * 2).min(Duration::from_secs(60));
+        let Ok(key) = identity(&p.store) else { return };
+        let Ok(fresh) = bind(&p, key, &[SYNC, TURN]).await else {
+            continue;
+        };
+        if timeout(RELAY_FOUND, fresh.online()).await.is_err() {
+            fresh.close().await;
+            continue;
+        }
+        let mut slot = p.sync.endpoint.lock().await;
+        if slot.is_none() || endpoint.is_closed() {
+            drop(slot);
+            fresh.close().await;
+            return;
+        }
+        *slot = Some(fresh.clone());
+        drop(slot);
+        listen(&p, &fresh);
+        p.sync.wake.notify_one();
+        let old = std::mem::replace(&mut endpoint, fresh);
+        wait = RELAY_GONE;
+        tokio::spawn(async move {
+            // Something may still be under way.
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            old.close().await;
+        });
+    }
+}
+
+fn listen(p: &Portable, endpoint: &Endpoint) {
     let (p, listening) = (p.clone(), endpoint.clone());
     tokio::spawn(async move {
         while let Some(incoming) = listening.accept().await {
@@ -189,7 +291,23 @@ async fn endpoint(p: &Portable) -> Result<Endpoint> {
             });
         }
     });
-    Ok(endpoint)
+}
+
+/// Every way to reach a key: any of our relays, and where it was last.
+fn whereabouts(p: &Portable, key: EndpointId) -> EndpointAddr {
+    let relays = p.sync.relays.iter().cloned().map(TransportAddr::Relay);
+    let last = p.sync.last_seen().get(&key.to_string()).copied();
+    EndpointAddr::new(key).with_addrs(relays.chain(last.map(TransportAddr::Ip)))
+}
+
+/// Remembers a direct way, so that the next time needn't begin with a relay.
+fn remember(p: &Portable, connection: &Connection) {
+    let paths = connection.paths();
+    let direct = paths.iter().find(|path| path.is_selected());
+    if let Some(TransportAddr::Ip(address)) = direct.map(|path| path.remote_addr().clone()) {
+        let other = connection.remote_id().to_string();
+        p.sync.last_seen().insert(other, address);
+    }
 }
 
 pub async fn close(p: &Portable) {
@@ -236,7 +354,17 @@ async fn answer(p: &Portable, connection: &Connection) -> Result<()> {
         return Ok(());
     }
     let me = identity(&p.store)?.public().to_string();
-    exchange(&p.store, &me, &p.sync.name, &other, &mut to, &mut from).await?;
+    exchange(
+        &p.store,
+        &me,
+        &p.sync.name,
+        &other,
+        &mut to,
+        &mut from,
+        Some(Pace(p, connection)),
+    )
+    .await?;
+    remember(p, connection);
     p.sync.trouble().remove(&other);
     // The one that called hangs up, once it has heard everything.
     let _ = timeout(Duration::from_secs(5), connection.closed()).await;
@@ -273,7 +401,7 @@ fn learn(store: &Store, what: &str, newest: Option<Shared>) -> Result<()> {
 async fn connect(p: &Portable, other: &str, to: &[u8], within: Duration) -> Result<Connection> {
     let id: EndpointId = super::log::check_computer(other)?;
     let endpoint = endpoint(p).await?;
-    match timeout(within, endpoint.connect(id, to)).await {
+    match timeout(within, endpoint.connect(whereabouts(p, id), to)).await {
         Ok(Ok(connection)) => {
             p.sync.missing().remove(other);
             Ok(connection)
@@ -298,7 +426,16 @@ pub async fn call(p: &Portable, other: &str) -> Result<Call> {
     let me = identity(&p.store)?.public().to_string();
     let result = async {
         let (mut to, mut from) = connection.open_bi().await.map_err(problem)?;
-        exchange(&p.store, &me, &p.sync.name, other, &mut to, &mut from).await
+        exchange(
+            &p.store,
+            &me,
+            &p.sync.name,
+            other,
+            &mut to,
+            &mut from,
+            Some(Pace(p, &connection)),
+        )
+        .await
     };
     let result = result.await;
     if let Some(ConnectionError::ApplicationClosed(why)) = connection.close_reason() {
@@ -310,6 +447,7 @@ pub async fn call(p: &Portable, other: &str) -> Result<Call> {
             return Err(Error::Failed(why.into()));
         }
     }
+    remember(p, &connection);
     connection.close(0u32.into(), b"done");
     result.map(|()| Call::Synced)
 }
@@ -451,6 +589,10 @@ pub async fn invite(p: &Portable) -> Result<Invite> {
     let code = new_code()?;
     let secret = plain(&code)?;
     let meeting = bind(p, meeting_key(&secret), &[JOIN]).await?;
+    // Nobody could find it before then, unless they are on the same network.
+    if !p.sync.relays.is_empty() || p.sync.nearby.is_none() {
+        let _ = timeout(RELAY_FOUND, meeting.online()).await;
+    }
     let invite = Invite {
         code,
         until: SystemTime::now() + INVITE,
@@ -516,7 +658,8 @@ pub async fn join(p: &Portable, code: &str) -> Result<()> {
     // The code may have only just gone on show.
     let finding = async {
         loop {
-            if let Ok(connection) = endpoint.connect(meeting, JOIN).await {
+            let trying = endpoint.connect(whereabouts(p, meeting), JOIN);
+            if let Ok(Ok(connection)) = timeout(BRIEFLY, trying).await {
                 return connection;
             }
             tokio::time::sleep(Duration::from_secs(1)).await;

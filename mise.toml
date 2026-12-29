@@ -53,11 +53,12 @@ run = [
   "node scripts/notices.mjs target/licenses.json target/notices",
 ]
 
-# Tests launch this binary, so it must not be rebuilt while they run.
+# Tests launch this binary, so it must not be rebuilt while they run. Building
+# the tests as well makes sure of that, as they add to some libraries.
 [tasks."build:debug"]
 hide = true
 depends = ["ui"]
-run = "cargo build"
+run = "cargo test --no-run"
 
 [tasks.test]
 description = "Run the Rust tests"

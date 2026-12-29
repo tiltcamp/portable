@@ -61,8 +61,9 @@ goes directly. So:
 
 - a computer with no others never contacts one (built);
 - only sync goes through it, not files or forwarding, which have their own limits;
-- it limits connections and traffic, without holding up sign-ins;
-- there are at least two, and Portable moves to another if one is down;
+- it limits connections and traffic. Portable sends slower than that, so sign-ins aren't held up (built);
+- there are at least two, and Portable moves to another within seconds if one is down (built);
+- Portable remembers where a computer was, so that the next sync can start directly (built);
 - anyone can run their own.
 
 **Adding a computer (built).** One shows a code; you enter it on the other. Both work out a temporary

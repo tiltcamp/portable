@@ -1,6 +1,9 @@
 use super::{State, identity, link, log, round};
 use crate::operation::testing::{Sample, Test, get, wait};
-use iroh::address_lookup::memory::MemoryLookup;
+use iroh::{RelayUrl, Watcher, address_lookup::memory::MemoryLookup};
+use iroh_relay::server::{
+    CertConfig, ClientRateLimit, RelayConfig, RelayUrls, Server, ServerConfig, TlsConfig, testing,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -47,8 +50,8 @@ async fn meet(a: &Test, b: &Test) {
     let ((a_from, a_to), (b_from, b_to)) = (tokio::io::split(left), tokio::io::split(right));
     let (x, y) = (id(a), id(b));
     futures::try_join!(
-        link::exchange(&a.portable.store, &x, "A", &y, a_to, a_from),
-        link::exchange(&b.portable.store, &y, "B", &x, b_to, b_from),
+        link::exchange(&a.portable.store, &x, "A", &y, a_to, a_from, None),
+        link::exchange(&b.portable.store, &y, "B", &x, b_to, b_from, None),
     )
     .unwrap();
 }
@@ -298,8 +301,11 @@ fn works(t: &Test) {
 /// Two computers, signed in to a server that takes each pass only once to
 /// renew it, as many do.
 fn signed_in(sample: &Sample) -> [Test; 2] {
+    sign_in(sample, nearby())
+}
+
+fn sign_in(sample: &Sample, [a, b]: [Test; 2]) -> [Test; 2] {
     let url = &*sample.url;
-    let [a, b] = nearby();
     let code = a.owner("sync.invite", json!({}))["invite"]["code"].clone();
     b.owner("sync.join", json!({ "code": code }));
     let level = || {
@@ -441,4 +447,99 @@ fn a_computer_that_is_removed_lets_go_of_sign_ins() {
     b.owner("sync.leave", json!({}));
     assert_eq!(tools(&b)[0]["signed_out"], true);
     works(&a);
+}
+
+/// One like ours, which lets each computer send this much a second.
+fn relay(limit: u32) -> (Server, RelayUrl) {
+    let (_, server_config) = testing::self_signed_tls_certs_and_config();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    let url: RelayUrl = url.parse().unwrap();
+    let certificate = CertConfig::Manual { server_config };
+    let mut relay = RelayConfig::new(([127, 0, 0, 1], 0));
+    relay.tls = Some(TlsConfig::from_https_listener(listener, certificate).unwrap());
+    relay.relay_urls = Some(RelayUrls::new([url.clone()]).unwrap());
+    let mut most = ClientRateLimit::new(limit.try_into().unwrap());
+    most.max_burst_bytes = limit.try_into().ok();
+    relay.limits.client_rx = Some(most);
+    let mut config = ServerConfig::default();
+    config.relay = Some(relay);
+    (wait(Server::spawn(config)).unwrap(), url)
+}
+
+/// Computers that can only reach each other through relays.
+fn apart(relays: &[RelayUrl]) -> [Test; 2] {
+    std::array::from_fn(|n| {
+        let mut t = Test::new();
+        t.portable.sync = Arc::new(State {
+            name: format!("Computer {n}"),
+            relays: relays.to_vec(),
+            ..State::default()
+        });
+        t
+    })
+}
+
+#[test]
+fn a_long_sync_through_a_relay_leaves_room_for_sign_ins() {
+    let (_relay, url) = relay(128 * 1024);
+    let sample = Sample::start(&[]);
+    let [a, b] = sign_in(&sample, apart(&[url]));
+    for n in 0..10 {
+        a.add(&format!("Long {n}"), &"words ".repeat(10_000));
+    }
+    std::thread::scope(|scope| {
+        let syncing = scope.spawn(|| go(&a));
+        let (mut during, mut slowest) = (0, std::time::Duration::ZERO);
+        while !syncing.is_finished() {
+            for t in [&b, &a] {
+                expire(&sample);
+                let began = std::time::Instant::now();
+                works(t);
+                slowest = slowest.max(began.elapsed());
+            }
+            during += 1;
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        assert!(syncing.join().unwrap());
+        // Half a second here. Without a pace it is over two, or fails.
+        assert!(during > 3 && slowest.as_secs() < 3, "{during}, {slowest:?}");
+    });
+    let list = b.agent("memory.list", json!({}));
+    assert_eq!(list["memories"].as_array().unwrap().len(), 10);
+}
+
+#[test]
+fn computers_move_to_another_relay_when_theirs_goes_away() {
+    let (relays, urls): (Vec<_>, Vec<_>) = (0..2).map(|_| relay(1 << 20)).unzip();
+    let sample = Sample::start(&[]);
+    let [a, b] = sign_in(&sample, apart(&urls));
+    // It may be starting afresh, so ask again each time.
+    let home = |t: &Test| {
+        let began = std::time::Instant::now();
+        loop {
+            let endpoint = wait(t.portable.sync.endpoint.lock()).clone().unwrap();
+            let relays = endpoint.home_relay_status().get();
+            if let Some(relay) = relays.iter().find(|r| r.is_connected()) {
+                return relay.url().clone();
+            }
+            assert!(began.elapsed().as_secs() < 15);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    let gone = home(&a);
+    for (relay, url) in relays.into_iter().zip(&urls) {
+        match *url == gone {
+            true => wait(relay.shutdown()).unwrap(),
+            false => std::mem::forget(relay),
+        }
+    }
+    let began = std::time::Instant::now();
+    while !go(&b) {
+        assert!(began.elapsed().as_secs() < 15);
+    }
+    assert_ne!(home(&a), gone);
+    expire(&sample);
+    works(&a);
+    works(&b);
 }
