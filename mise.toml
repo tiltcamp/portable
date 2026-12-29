@@ -28,6 +28,11 @@ description = "Open the running dev copy in the desktop app"
 raw = true
 run = "node scripts/dev.mjs --app"
 
+[tasks."dev:other"]
+description = "Run a second dev copy, as if on another computer, to try syncing"
+raw = true
+run = "node scripts/dev.mjs --other"
+
 [tasks."dev:cli"]
 description = "Run a `portable` command against the dev copy"
 raw = true

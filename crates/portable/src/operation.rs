@@ -9,7 +9,7 @@ use crate::{
     memory,
     server::web::{self, Sessions},
     store::Store,
-    tools,
+    sync, tools,
 };
 use futures::future::BoxFuture;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -25,6 +25,7 @@ pub struct Portable {
     pub sessions: Arc<Sessions>,
     pub dreaming: dream::Running,
     pub tools: tools::Running,
+    pub sync: sync::Running,
 }
 
 pub struct Operation {
@@ -77,6 +78,7 @@ pub fn all() -> impl Iterator<Item = &'static Operation> {
         memory::OPERATIONS,
         dream::OPERATIONS,
         tools::OPERATIONS,
+        sync::OPERATIONS,
         apps::OPERATIONS,
         ai::OPERATIONS,
         web::OPERATIONS,
@@ -158,6 +160,10 @@ pub mod testing {
     static RUNTIME: LazyLock<tokio::runtime::Runtime> =
         LazyLock::new(|| tokio::runtime::Runtime::new().unwrap());
 
+    pub fn wait<T>(work: impl Future<Output = T>) -> T {
+        RUNTIME.block_on(work)
+    }
+
     pub struct Test {
         pub portable: Portable,
         pub dir: tempfile::TempDir,
@@ -186,6 +192,7 @@ pub mod testing {
                 sessions: Arc::default(),
                 dreaming: Default::default(),
                 tools: Default::default(),
+                sync: Default::default(),
             };
             Self { portable, dir }
         }

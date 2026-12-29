@@ -53,6 +53,16 @@ reason and can be undone. You can also ask any connected app to "tidy my memory"
 This is on from the start if you have Claude Code or Codex, and your memories are sent to the one that
 does it. Turn it off on the Dreaming page, or remove an app under Settings to never use that one.
 
+### Several computers
+
+Under Settings, choose "Show a code" on one computer and "Enter a code" on another, or use
+`portable sync invite` and `portable sync join CODE`. From then on they have the same memories, and so
+do any others you add. They connect straight to each other where they can, so both have to be on at
+some point. Tools and connected apps aren't synced yet.
+
+If you change a memory on two computers before they sync, the later change counts, the other stays in the memory's
+history, and dreaming sees both. Erasing a memory erases it on all of them.
+
 ### Tools
 
 The Tools page lists well-known services to add, each run by the company itself. For any other, there or
@@ -85,7 +95,7 @@ itself leaves the last 20% of your plans for you, and never uses an app that won
 
 - `crates/portable` is the program. Everything it can do is an operation (`operation.rs`), defined
   once with its input, permission and description by the feature it belongs to: `memory`, `dream`,
-  `tools` (other MCP servers), `apps` (the AI apps that use Portable) and `ai` (the AIs that Portable uses).
+  `tools` (other MCP servers), `sync` (your other computers), `apps` (the AI apps that use Portable) and `ai` (the AIs that Portable uses).
 - MCP (`/mcp`), the HTTP API (`/api/v1`, unstable) and the CLI are thin layers over those operations.
   To add a feature, add a module and list its operations in `operation.rs`.
 - Features share the encrypted database (`store`), access control (`access.rs`) and a way to run
@@ -99,6 +109,13 @@ never waits for one, connects when a tool is first used, shares that connection 
 closes it after half an hour without use. Tools are named `server__tool`. A call is never repeated,
 as it may already have done something. A server without a built-in logo is shown with the icon it or its
 website provides, fetched once when it connects and then kept.
+
+`sync` keeps computers level. Each has a log of what others may lack: revisions, erasures, what dreaming
+has considered, and which computers there are. They ask each other for whatever comes after the last
+number they saw. [iroh](https://github.com/n0-computer/iroh) connects them by their keys. If two change a
+memory at once, it has two branches, and `memory/storage.rs` picks the same one everywhere.
+Still to come, and planned in [docs/cloud.md](docs/cloud.md): our own lookup and relay servers. Until
+then it uses iroh's public ones, which are for development only.
 
 Two parts are for when Portable itself needs an AI:
 
@@ -126,6 +143,10 @@ memory requires the revision you read, so two agents can't silently overwrite ea
   are only as private as that file.
 - `portable open` signs your browser in with a single-use link. Sessions end when the server
   stops.
+- Syncing is off until you add another computer. What computers send each other is encrypted from one to the
+  other. The servers that help them connect can't read it, but see their network addresses, and when and
+  how much they send. A code to join lasts ten minutes and works once. A computer you remove gets
+  nothing new, but keeps what it has.
 - Memories are written by AI, so the web UI treats their text as untrusted: no HTML, no
   images, no connections to other sites.
 - Dreaming sends your memories to an AI app on this computer, and so to the company behind it, unless

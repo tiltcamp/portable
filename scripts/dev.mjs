@@ -2,6 +2,7 @@
 // port and data (in .dev), so it never touches the Portable you really use.
 //   node scripts/dev.mjs          run it, and open it in the browser
 //   node scripts/dev.mjs --app    open it in the desktop app instead; needs the above running
+//   node scripts/dev.mjs --other  run a second one, as if on another computer; needs the above running
 //   node scripts/dev.mjs -- ...   run a `portable` command against it
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, watch, writeFileSync } from "node:fs";
@@ -48,6 +49,19 @@ if (mode === "--") {
   if (!cargo("-p", "portable-desktop", "--target-dir", folder)) process.exit(1);
   copyFileSync(program, join(folder, "debug", `portable${exe}`));
   process.exit(spawnSync(join(folder, "debug", `portable-desktop${exe}`), { env, stdio: "inherit" }).status ?? 1);
+}
+
+if (mode === "--other") {
+  if (!existsSync(program) || !running()) throw new Error("start `mise run dev` first");
+  const place = join(home, "other");
+  const other = { ...env, PORTABLE_HOME: place, PORTABLE_TEST_USER: join(place, "user"), PORTABLE_TEST_NAME: "Other computer" };
+  mkdirSync(join(place, "bin"), { recursive: true });
+  const copy = join(place, "bin", `portable-other${exe}`);
+  copyFileSync(program, copy);
+  const second = spawn(copy, ["serve", "--port", "7680"], { env: other, stdio: ["ignore", "ignore", "inherit"] });
+  while (second.exitCode === null && spawnSync(copy, ["status"], { env: other }).status !== 0) await sleep(50);
+  if (second.exitCode === null) spawnSync(copy, ["open"], { env: other, stdio: "inherit" });
+  process.exit(await new Promise((resolve) => (second.exitCode === null ? second.once("exit", (code) => resolve(code ?? 0)) : resolve(1))));
 }
 
 let server;

@@ -185,6 +185,24 @@ export interface Dream {
   items: DreamItem[];
 }
 
+/** Another of the user's computers. */
+export interface Computer {
+  id: string;
+  name: string;
+  synced_at: string | null;
+  /** Why the last try failed, if it did. */
+  trouble: string | null;
+}
+export interface Sync {
+  /** What this computer is called. */
+  name: string;
+  computers: Computer[];
+  /** A code on show for adding one. */
+  invite: { code: string; seconds: number } | null;
+  /** Whether another computer removed this one. */
+  removed: boolean;
+}
+
 export class ApiError extends Error {
   constructor(
     public code: string,
@@ -290,6 +308,12 @@ export const api = {
   addAi: (choice: Choice) => call("ai/add", choice),
   removeAi: (id: string) => call("ai/remove", { id }),
   arrangeAi: (order: string[], balance: boolean) => call("ai/arrange", { order, balance }),
+  sync: () => call<Sync>("sync/status"),
+  inviteComputer: () => call<Sync>("sync/invite"),
+  cancelInvite: () => call<Sync>("sync/cancel"),
+  joinComputer: (code: string) => call<Sync>("sync/join", { code }),
+  removeComputer: (computer: string) => call<Sync>("sync/remove", { computer }),
+  leaveComputers: () => call<Sync>("sync/leave"),
   dreaming: () => call<Dreaming>("dream/status"),
   automatic: (automatic: boolean) => call<Dreaming>("dream/configure", { automatic }),
   dream: () => call<Dreaming>("dream/start"),

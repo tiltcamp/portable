@@ -8,7 +8,7 @@ use crate::{
     access::Caller,
     dream,
     error::{Error, Result},
-    store::{NOW, Store, new_id},
+    store::{NOW, Store, log, new_id},
     text::line,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -157,6 +157,94 @@ fn checked(conn: &Connection, id: &str, base_revision: &str) -> Result<Memory> {
     Ok(current)
 }
 
+/// The latest revision of each branch, the one that counts first. Computers
+/// that know the same revisions have to agree on it, whatever order they came
+/// in. So a change beats a deletion, the user's or an app's beats dreaming's,
+/// new words beat a pin or keywords, and after that the later one wins.
+fn branches(conn: &Connection, id: &str) -> Result<Vec<String>> {
+    Ok(conn
+        .prepare(
+            "SELECT r.id FROM revisions r LEFT JOIN revisions p ON p.id = r.parent_id
+             WHERE r.memory_id = ?1
+                AND NOT EXISTS (SELECT 1 FROM revisions c
+                    WHERE c.memory_id = ?1 AND c.parent_id = r.id)
+                AND r.id NOT IN (SELECT e.value FROM revisions c, json_each(c.ended) e
+                    WHERE c.memory_id = ?1)
+             ORDER BY r.deleted, r.dream_item IS NOT NULL,
+                (r.project, r.title, r.summary, r.body, r.deleted)
+                    IS (p.project, p.title, p.summary, p.body, p.deleted),
+                r.id DESC",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Brings a memory's current state and the search index in line with its revisions.
+pub fn settle(tx: &Transaction, id: &str) -> Result<()> {
+    let head = branches(tx, id)?.into_iter().next();
+    let head = head.ok_or_else(|| Error::NotFound(format!("memory {id}")))?;
+    // Who said it, and when, come from the first revision that said the same.
+    // Otherwise pinning something, or a dream making everything easier to
+    // find, would hide where it came from.
+    tx.execute(
+        "WITH RECURSIVE same (id, parent, steps) AS (
+            SELECT id, parent_id, 0 FROM revisions WHERE id = ?1
+            UNION ALL
+            SELECT p.id, p.parent_id, steps + 1 FROM same
+                JOIN revisions p ON p.id = same.parent JOIN revisions h ON h.id = ?1
+                WHERE (p.project, p.title, p.summary, p.body, p.deleted)
+                    IS (h.project, h.title, h.summary, h.body, h.deleted))
+         INSERT INTO memories (id, revision, project, title, summary, body, keywords,
+            pinned, deleted, updated_by, created_at, updated_at)
+         SELECT h.memory_id, h.id, h.project, h.title, h.summary, h.body, h.keywords,
+            h.pinned, h.deleted, f.author,
+            (SELECT min(created_at) FROM revisions WHERE memory_id = ?2), f.created_at
+         FROM revisions h, revisions f
+         WHERE h.id = ?1 AND f.id = (SELECT id FROM same ORDER BY steps DESC LIMIT 1)
+         ON CONFLICT(id) DO UPDATE SET revision = excluded.revision,
+            project = excluded.project, title = excluded.title, summary = excluded.summary,
+            body = excluded.body, keywords = excluded.keywords, pinned = excluded.pinned,
+            deleted = excluded.deleted, updated_by = excluded.updated_by,
+            created_at = excluded.created_at, updated_at = excluded.updated_at",
+        [&head, id],
+    )?;
+    tx.execute(
+        "DELETE FROM memories_fts WHERE rowid = (SELECT number FROM memories WHERE id = ?1)",
+        [id],
+    )?;
+    tx.execute(
+        "INSERT INTO memories_fts (rowid, title, summary, body, keywords)
+         SELECT number, title, summary, body, keywords FROM memories
+         WHERE id = ?1 AND deleted = 0",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// Removes every trace of a memory's text, and remembers that it was erased.
+pub fn erase(tx: &Transaction, id: &str, at: &str) -> Result<()> {
+    tx.execute(
+        "DELETE FROM memories_fts WHERE rowid = (SELECT number FROM memories WHERE id = ?1)",
+        [id],
+    )?;
+    tx.execute("DELETE FROM memories WHERE id = ?1", [id])?;
+    tx.execute(
+        "DELETE FROM log WHERE subject IN (SELECT id FROM revisions WHERE memory_id = ?1)",
+        [id],
+    )?;
+    tx.execute("DELETE FROM revisions WHERE memory_id = ?1", [id])?;
+    // Dreaming's reasons can quote the memories they are about.
+    dream::forget(tx, id)?;
+    tx.execute("INSERT OR IGNORE INTO erased VALUES (?1, ?2)", [id, at])?;
+    log(tx, "erased", id, &new_id())?;
+    // Drops words left in the search index by earlier edits.
+    tx.execute(
+        "INSERT INTO memories_fts (memories_fts) VALUES ('optimize')",
+        [],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Appends a revision and brings the current state and search index in line.
     pub fn commit(
@@ -177,11 +265,13 @@ impl Store {
             keywords,
             pinned,
         } = draft;
+        let mut others = branches(tx, id)?;
+        others.retain(|other| Some(other.as_str()) != parent);
         tx.execute(
             &format!(
                 "INSERT INTO revisions (id, memory_id, parent_id, project, title, summary, body,
-                    keywords, pinned, deleted, author_id, author, device_id, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, {NOW})"
+                    keywords, pinned, deleted, author_id, author, device_id, created_at, ended)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, {NOW}, ?14)"
             ),
             params![
                 revision,
@@ -196,41 +286,12 @@ impl Store {
                 deleted,
                 caller.id,
                 caller.name,
-                self.device_id
+                self.device_id,
+                serde_json::to_string(&others).expect("plain data"),
             ],
         )?;
-        // Who said it, and when, stay as they were if it still says the same.
-        // Otherwise pinning something, or a dream making everything easier to
-        // find, would hide where it came from.
-        tx.execute(
-            "INSERT INTO memories (id, revision, project, title, summary, body, keywords,
-                pinned, deleted, updated_by, created_at, updated_at)
-             SELECT memory_id, id, project, title, summary, body, keywords, pinned, deleted, author,
-                created_at, created_at FROM revisions WHERE id = ?1
-             ON CONFLICT(id) DO UPDATE SET revision = excluded.revision,
-                project = excluded.project, title = excluded.title, summary = excluded.summary,
-                body = excluded.body, keywords = excluded.keywords, pinned = excluded.pinned,
-                deleted = excluded.deleted,
-                (updated_by, updated_at) = (SELECT
-                    iif(same, memories.updated_by, excluded.updated_by),
-                    iif(same, memories.updated_at, excluded.updated_at)
-                    FROM (SELECT (memories.project, memories.title, memories.summary,
-                            memories.body, memories.deleted)
-                        IS (excluded.project, excluded.title, excluded.summary,
-                            excluded.body, excluded.deleted) AS same))",
-            [&revision],
-        )?;
-        tx.execute(
-            "DELETE FROM memories_fts WHERE rowid = (SELECT number FROM memories WHERE id = ?1)",
-            [id],
-        )?;
-        if !deleted {
-            tx.execute(
-                "INSERT INTO memories_fts (rowid, title, summary, body, keywords)
-                 SELECT number, title, summary, body, keywords FROM memories WHERE id = ?1",
-                [id],
-            )?;
-        }
+        log(tx, "revision", &revision, &revision)?;
+        settle(tx, id)?;
         Ok(tx.query_row(&format!("{SELECT} WHERE id = ?1"), [id], memory)?)
     }
 
@@ -273,11 +334,14 @@ impl Store {
 
     pub fn history(&self, id: &str) -> Result<Vec<Revision>> {
         let conn = self.conn();
-        // rowid is insertion order; ids made in the same millisecond may not be.
+        // The current one first. rowid is the order they came in, which settles
+        // it for those made in the same millisecond.
         let mut stmt = conn.prepare(
             "SELECT id, parent_id, project, title, summary, body, keywords, pinned, deleted, author,
                     created_at
-             FROM revisions WHERE memory_id = ?1 ORDER BY rowid DESC",
+             FROM revisions r WHERE memory_id = ?1
+             ORDER BY id = (SELECT revision FROM memories WHERE id = ?1) DESC,
+                created_at DESC, r.rowid DESC",
         )?;
         let rows = stmt.query_map([id], |r| {
             Ok(Revision {
@@ -441,22 +505,18 @@ impl Store {
     /// Destroys a memory and its whole history. This can't be undone.
     pub fn erase(&self, id: &str) -> Result<()> {
         self.write(|tx| {
-            tx.execute("DELETE FROM memories_fts WHERE rowid = (SELECT number FROM memories WHERE id = ?1)", [id])?;
-            if tx.execute("DELETE FROM memories WHERE id = ?1", [id])? == 0 {
+            let known = "SELECT 1 FROM memories WHERE id = ?1";
+            if tx.query_row(known, [id], |_| Ok(())).optional()?.is_none() {
                 return Err(Error::NotFound(format!("memory {id}")));
             }
-            tx.execute("DELETE FROM revisions WHERE memory_id = ?1", [id])?;
-            // Dreaming's reasons can quote the memories they are about.
-            dream::forget(tx, id)?;
-            tx.execute(&format!("INSERT INTO erased VALUES (?1, {NOW})"), [id])?;
-            // Drops words left in the search index by earlier edits.
-            tx.execute(
-                "INSERT INTO memories_fts (memories_fts) VALUES ('optimize')",
-                [],
-            )?;
-            Ok(())
+            let now: String = tx.query_row(&format!("SELECT {NOW}"), [], |r| r.get(0))?;
+            erase(tx, id, &now)
         })?;
-        // Old pages also linger in the write-ahead log until it is emptied.
+        self.empty_log()
+    }
+
+    /// Old pages also linger in the write-ahead log until it is emptied.
+    pub fn empty_log(&self) -> Result<()> {
         self.conn()
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         Ok(())

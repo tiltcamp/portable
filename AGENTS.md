@@ -7,7 +7,8 @@
 **Developing** happens on this computer, and an idea should be running within seconds:
 
 1. Keep `mise run dev` running. It is a separate copy with sample data, and reloads as you edit.
-   `mise run dev:app` shows it in the desktop app; `mise run dev:cli …` runs commands against it.
+   `mise run dev:app` shows it in the desktop app; `mise run dev:cli …` runs commands against it;
+   `mise run dev:other` runs a second one to sync with.
 2. Make the change, look at it there, and show it to whoever asked.
 3. Run `mise run check`, plus `mise run app:lint` if you touched `crates/desktop`. Commit and push.
 4. Go on to the next thing. CI runs in the background; fix what it finds, but don't wait for it.

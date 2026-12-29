@@ -94,7 +94,10 @@ impl Store {
 
     pub fn dream_state(&self) -> Result<State> {
         let since = |table: &str| {
-            format!("(SELECT (julianday('now') - julianday(max(created_at))) * 86400 FROM {table})")
+            // Another computer's clock may be ahead.
+            format!(
+                "(SELECT abs(julianday('now') - julianday(max(created_at))) * 86400 FROM {table})"
+            )
         };
         Ok(self.conn().query_row(
             &format!(

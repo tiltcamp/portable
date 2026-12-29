@@ -630,3 +630,19 @@ test("set up Google once, for all of it", async ({ page, portable }) => {
   await expect(page.getByLabel("Client ID")).toHaveValue("mine");
   await expect(page.getByLabel("Client secret")).toHaveValue("hunter2");
 });
+
+test("shows a code for adding a computer", async ({ page, portable }) => {
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Show a code" }).click();
+  await expect(page.getByLabel("Code")).toHaveText(/^\w{4}-\w{4}-\w{4}$/);
+  // Starting afresh doesn't lose it.
+  await page.reload();
+  await expect(page.getByLabel("Code")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: "Enter a code" }).click();
+  await page.getByLabel("Code from your other computer").fill("nope");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("alert")).toContainText("12 letters and digits");
+});

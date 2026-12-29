@@ -10,7 +10,7 @@ use crate::{
     home::{self, Address},
     key,
     operation::{self, Portable},
-    programs, tools,
+    programs, sync, tools,
 };
 use anyhow::Context;
 use axum::{
@@ -53,6 +53,7 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> an
         sessions: Arc::default(),
         dreaming: Default::default(),
         tools: Default::default(),
+        sync: Default::default(),
     };
     let tools = portable.tools.clone();
     let server = Server {
@@ -62,6 +63,7 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> an
     // Takes a while, so it is better done before anyone is waiting.
     tokio::spawn(programs::ready());
     let watching = tokio::spawn(dream::watch(portable.clone()));
+    let syncing = tokio::spawn(sync::watch(portable.clone()));
     tools::close_activity(&portable.store)?;
     let idling = tokio::spawn(tools::stop_unused(tools.clone()));
     let router = Router::new()
@@ -86,6 +88,7 @@ pub async fn serve(home: &Path, port: u16, passphrase_file: Option<&Path>) -> an
         })
         .await;
     watching.abort();
+    syncing.abort();
     idling.abort();
     Address::remove(home);
     web::forget_launch(home);

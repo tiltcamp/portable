@@ -73,6 +73,26 @@ pub fn history(result: &Value, _: &str) {
     }
 }
 
+pub fn computers(result: &Value, _: &str) {
+    let computers = items(result, "computers");
+    for c in computers {
+        println!("{}  {}", text(c, "id"), text(c, "name"));
+        println!("    last synced: {}", text(c, "synced_at"));
+        if let Some(e) = c["trouble"].as_str() {
+            println!("    now: {e}");
+        }
+    }
+    if computers.is_empty() {
+        println!("This computer doesn't sync with any others.");
+    }
+}
+
+pub fn invite(result: &Value, _: &str) {
+    println!("{}", text(&result["invite"], "code"));
+    println!("Enter it on your other computer within ten minutes:");
+    println!("  portable sync join CODE, or Settings, Enter a code");
+}
+
 pub fn dreams(result: &Value, _: &str) {
     for d in items(result, "dreams") {
         println!("{}  {}", text(d, "created_at"), text(d, "ai"));

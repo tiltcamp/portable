@@ -1,7 +1,7 @@
 //! The shape of the database, and how older ones are brought up to date.
 
 /// Goes up by one with each release that changes the shape.
-pub const VERSION: i64 = 5;
+pub const VERSION: i64 = 6;
 
 /// A new database. Older ones end up the same, by way of [`UPGRADES`].
 pub const SCHEMA: &str = "
@@ -22,7 +22,8 @@ CREATE TABLE apps (
 ) STRICT;
 
 -- Append-only history. `memories` is the current state derived from it, which
--- is what makes undo work today and leaves room for sync later.
+-- is what makes undo and sync work. A memory changed on two computers at once
+-- has two branches, until a later change follows one and ends the others.
 CREATE TABLE revisions (
     id          TEXT PRIMARY KEY,
     memory_id   TEXT NOT NULL,
@@ -37,10 +38,13 @@ CREATE TABLE revisions (
     author_id   TEXT NOT NULL,
     author      TEXT NOT NULL,
     -- The change it was part of, if dreaming made it. That may be gone, since
-    -- erasing a memory also erases what was said about it.
+    -- erasing a memory also erases what was said about it. 0 if it was made on
+    -- another computer.
     dream_item  INTEGER,
     device_id   TEXT NOT NULL,
-    created_at  TEXT NOT NULL
+    created_at  TEXT NOT NULL,
+    -- The branches it ended, other than its parent's, as a JSON list.
+    ended       TEXT NOT NULL DEFAULT '[]'
 ) STRICT;
 CREATE INDEX revisions_by_memory ON revisions(memory_id, id);
 CREATE INDEX revisions_by_dream_item ON revisions(dream_item) WHERE dream_item IS NOT NULL;
@@ -66,8 +70,8 @@ CREATE TABLE memories (
 ) STRICT;
 CREATE INDEX memories_by_project ON memories(deleted, project, updated_at DESC);
 
--- Erasing removes a memory's text for good. The id stays so that, once devices
--- sync, one that missed the erasure can't bring the memory back.
+-- Erasing removes a memory's text for good. The id stays so that a computer
+-- that missed the erasure can't bring the memory back.
 CREATE TABLE erased (memory_id TEXT PRIMARY KEY, erased_at TEXT NOT NULL) STRICT;
 
 CREATE VIRTUAL TABLE memories_fts USING fts5(
@@ -116,6 +120,28 @@ CREATE TABLE tool_uses (
     created_at  TEXT NOT NULL
 ) STRICT;
 CREATE INDEX tool_uses_by_time ON tool_uses(created_at);
+
+-- What other computers may lack, in the order it happened here: each one asks
+-- for whatever comes after the last number it saw. `subject` is an id, and
+-- `arrived` is a time-ordered one, for telling what dreaming has seen.
+CREATE TABLE log (
+    number  INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind    TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    arrived TEXT NOT NULL,
+    UNIQUE (kind, subject)
+) STRICT;
+
+-- The user's other computers.
+CREATE TABLE computers (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    added_at   TEXT NOT NULL,
+    removed_at TEXT,
+    -- The last number of its log that was seen here.
+    seen       INTEGER NOT NULL DEFAULT 0,
+    synced_at  TEXT
+) STRICT;
 ";
 
 /// The first version that anyone kept memories in.
@@ -123,7 +149,7 @@ pub const OLDEST: i64 = 2;
 
 /// Each brings a database to the version it is listed with. Never edit one
 /// that has been released.
-pub const UPGRADES: &[(i64, &str)] = &[(3, TO_3), (4, TO_4), (5, TO_5)];
+pub const UPGRADES: &[(i64, &str)] = &[(3, TO_3), (4, TO_4), (5, TO_5), (6, TO_6)];
 
 const TO_3: &str = "
 CREATE TABLE numbered (
@@ -214,4 +240,29 @@ CREATE TABLE tool_uses (
     created_at  TEXT NOT NULL
 ) STRICT;
 CREATE INDEX tool_uses_by_time ON tool_uses(created_at);
+";
+
+const TO_6: &str = "
+ALTER TABLE revisions ADD COLUMN ended TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE log (
+    number  INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind    TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    arrived TEXT NOT NULL,
+    UNIQUE (kind, subject)
+) STRICT;
+
+CREATE TABLE computers (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    added_at   TEXT NOT NULL,
+    removed_at TEXT,
+    seen       INTEGER NOT NULL DEFAULT 0,
+    synced_at  TEXT
+) STRICT;
+INSERT INTO log (kind, subject, arrived) SELECT 'revision', id, id FROM revisions ORDER BY rowid;
+INSERT INTO log (kind, subject, arrived) SELECT 'erased', memory_id, '' FROM erased;
+INSERT INTO log (kind, subject, arrived)
+    SELECT 'tidied', id, '' FROM revisions
+    WHERE dream_item IS NULL AND id <= (SELECT max(as_of) FROM dreams);
 ";

@@ -14,6 +14,7 @@ use crate::{
     ai::{self, Request},
     error::{Error, Result},
     operation::{Nothing, Operation, Portable, op},
+    sync,
 };
 use plan::INSTRUCTIONS;
 use schemars::JsonSchema;
@@ -248,9 +249,11 @@ async fn dream(p: &Portable, background: bool) -> Result<bool> {
 
 fn due(p: &Portable) -> Result<bool> {
     let state = p.store.dream_state()?;
+    // Computers take turns, so that the first one's work reaches the others.
+    let quiet = QUIET * (1 + sync::ahead(p)?) as f64;
     Ok(p.store.setting::<Settings>(SETTING)?.automatic
         && (state.changed >= ENOUGH || state.answered > 0)
-        && state.quiet.is_some_and(|s| s > QUIET)
+        && state.quiet.is_some_and(|s| s > quiet)
         && state.last.is_none_or(|s| s > APART))
 }
 

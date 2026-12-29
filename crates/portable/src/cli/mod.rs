@@ -94,6 +94,9 @@ enum Command {
     /// Give every connected app the tools of other MCP servers
     #[command(subcommand)]
     Tool(Tool),
+    /// Have the same memories on all your computers
+    #[command(subcommand)]
+    Sync(Sync),
     /// Choose which AI apps can use Portable
     #[command(subcommand)]
     App(App),
@@ -216,6 +219,23 @@ enum Tool {
     },
     /// Forget a server, and any keys it was given
     Remove { server: String },
+}
+
+#[derive(Subcommand)]
+enum Sync {
+    /// Show your other computers
+    List,
+    /// Show a code to enter on another computer
+    Invite,
+    /// Join the computer that shows this code
+    Join { code: String },
+    /// Stop syncing with a computer; it keeps what it has
+    Remove {
+        /// Its id from `list`
+        computer: String,
+    },
+    /// Stop syncing this computer; it keeps what it has
+    Leave,
 }
 
 #[derive(Subcommand)]
@@ -357,6 +377,7 @@ pub fn run() -> Result<()> {
         Command::Memory(m) => m.into_request()?,
         Command::Dream(d) => d.into_request(),
         Command::Tool(t) => t.into_request()?,
+        Command::Sync(s) => s.into_request(),
         Command::App(a) => a.into_request(),
     };
     let api = Api::connect(&home)?;
@@ -496,6 +517,22 @@ impl Tool {
                 })
             }
         })
+    }
+}
+
+impl Sync {
+    fn into_request(self) -> Request {
+        match self {
+            Sync::List => request("sync/status", json!({}), show::computers),
+            Sync::Invite => request("sync/invite", json!({}), show::invite),
+            Sync::Join { code } => request("sync/join", json!({ "code": code }), show::computers),
+            Sync::Remove { computer } => request(
+                "sync/remove",
+                json!({ "computer": computer }),
+                show::computers,
+            ),
+            Sync::Leave => request("sync/leave", json!({}), show::computers),
+        }
     }
 }
 

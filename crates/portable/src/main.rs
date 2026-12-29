@@ -12,6 +12,7 @@ mod programs;
 mod server;
 mod service;
 mod store;
+mod sync;
 mod text;
 mod tools;
 

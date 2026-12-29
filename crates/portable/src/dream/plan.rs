@@ -45,6 +45,8 @@ Rules:
 - Turn relative dates such as \"yesterday\" into real ones, using when the memory was changed.
 - If two memories contradict each other and the newer one doesn't clearly replace the older, \
 don't choose. Ask a question instead: one short sentence, in plain words.
+- `elsewhere` is what the same memory said on another of the user's computers, changed at the same \
+time. Rewrite the memory so that it keeps what is right in each, or ask.
 - When an answer to an earlier question is given, carry it out.
 - Set applies_everywhere to true only for a project's memory that is really about the user, such \
 as a preference that isn't special to that project.
@@ -95,6 +97,9 @@ pub struct Item {
     pub changed: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keep: bool,
+    /// What it said on another computer, if both were changed at once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub elsewhere: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -165,7 +170,7 @@ fn users_own(conn: &Connection, id: &str) -> Result<bool> {
     let writer: Option<String> = conn
         .query_row(
             "SELECT author_id FROM revisions WHERE memory_id = ?1 AND dream_item IS NULL
-             ORDER BY rowid DESC LIMIT 1",
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
             [id],
             |r| r.get(0),
         )
@@ -214,9 +219,33 @@ fn past(conn: &Connection, condition: &str) -> Result<Vec<Past>> {
 /// Answers it hasn't acted on yet.
 pub const UNUSED_ANSWERS: &str = "kind = 'question' AND used = 0 AND answer <> ''";
 
-/// Changed since the last dream that finished, by anything but dreaming.
-pub const CHANGED: &str = "SELECT DISTINCT memory_id FROM revisions
-    WHERE id > coalesce((SELECT max(as_of) FROM dreams), '') AND dream_item IS NULL";
+/// Changed by anything but dreaming, and not yet thought about on any computer.
+pub const CHANGED: &str = "SELECT DISTINCT memory_id FROM revisions r
+    WHERE dream_item IS NULL AND NOT EXISTS
+        (SELECT 1 FROM log WHERE kind = 'tidied' AND subject = r.id)";
+
+/// What else a memory said, if it was changed on two computers at once. Only
+/// until it has been thought about.
+fn elsewhere(conn: &Connection, id: &str) -> Result<Vec<String>> {
+    Ok(conn
+        .prepare(
+            "WITH RECURSIVE line (id, parent) AS (
+                SELECT r.id, r.parent_id FROM revisions r JOIN memories m ON m.revision = r.id
+                    WHERE m.id = ?1
+                UNION ALL
+                SELECT r.id, r.parent_id FROM revisions r JOIN line ON r.id = line.parent)
+             SELECT r.title || '\n' || r.summary || '\n' || r.body FROM revisions r
+             JOIN memories m ON m.id = r.memory_id
+             WHERE r.memory_id = ?1 AND NOT r.deleted AND r.dream_item IS NULL
+                AND r.id NOT IN (SELECT id FROM line)
+                AND NOT EXISTS (SELECT 1 FROM revisions c
+                    WHERE c.memory_id = ?1 AND c.parent_id = r.id)
+                AND NOT EXISTS (SELECT 1 FROM log WHERE kind = 'tidied' AND subject = r.id)
+                AND (r.title, r.summary, r.body) IS NOT (m.title, m.summary, m.body)",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
 
 /// Why a new text can't stand in for the old ones, if it can't. AI tends to
 /// drop exact details when it rewrites, and those are the costly ones to lose.
@@ -273,7 +302,13 @@ impl Store {
                 continue;
             }
             let m = live(&conn, &id)?;
-            let size = 100 + m.title.len() + m.summary.len() + m.body.len() + m.keywords.len();
+            let elsewhere = elsewhere(&conn, &id)?;
+            let size = 100
+                + m.title.len()
+                + m.summary.len()
+                + m.body.len()
+                + m.keywords.len()
+                + elsewhere.iter().map(String::len).sum::<usize>();
             let Some(rest) = left.checked_sub(size) else {
                 continue;
             };
@@ -291,6 +326,7 @@ impl Store {
                 body: m.body,
                 keywords: m.keywords,
                 changed: m.updated_at.chars().take(10).collect(),
+                elsewhere,
             });
         }
         Ok(Material {
@@ -345,6 +381,13 @@ impl Store {
                     "INSERT INTO dreams (id, ai, as_of, created_at) VALUES (?1, ?2, ?3, {NOW})"
                 ),
                 params![run.outcome.dream, ai, as_of],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO log (kind, subject, arrived)
+                 SELECT 'tidied', r.id, ?2 FROM revisions r
+                 JOIN log l ON l.kind = 'revision' AND l.subject = r.id
+                 WHERE r.dream_item IS NULL AND l.arrived <= ?1",
+                [as_of, &new_id()],
             )?;
             for change in plan.changes.into_iter().take(MAX_CHANGES) {
                 let because = short(&change.because, MAX_TEXT);
@@ -453,7 +496,13 @@ impl Run<'_> {
         let mut memories = Vec::new();
         for n in &numbers {
             let m = numbered(self.tx, *n)?;
-            if m.revision.as_str() > self.as_of {
+            let arrived: String = self.tx.query_row(
+                "SELECT max(arrived) FROM log JOIN revisions r ON r.id = subject
+                 WHERE kind = 'revision' AND memory_id = ?1",
+                [&m.id],
+                |r| r.get(0),
+            )?;
+            if arrived.as_str() > self.as_of {
                 return refuse("it changed in the meantime");
             }
             memories.push(m);

@@ -7,7 +7,7 @@ mod storage;
 mod tests;
 
 pub use search::similar;
-pub use storage::{Draft, SELECT, live, memory, version};
+pub use storage::{Draft, SELECT, erase, live, memory, settle, version};
 
 use crate::{
     error::{Error, Result},

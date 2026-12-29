@@ -26,6 +26,8 @@ pub enum Key {
 pub struct Store {
     conn: Mutex<Connection>,
     pub device_id: String,
+    /// Told after every change.
+    pub changed: tokio::sync::Notify,
 }
 
 impl Store {
@@ -92,6 +94,7 @@ impl Store {
         Ok(Self {
             conn: Mutex::new(conn),
             device_id,
+            changed: Default::default(),
         })
     }
 
@@ -129,8 +132,18 @@ impl Store {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = f(&tx)?;
         tx.commit()?;
+        self.changed.notify_one();
         Ok(value)
     }
+}
+
+/// Notes something for other computers to hear of. False if it was known.
+pub fn log(tx: &Transaction, kind: &str, subject: &str, arrived: &str) -> Result<bool> {
+    let added = tx.execute(
+        "INSERT OR IGNORE INTO log (kind, subject, arrived) VALUES (?1, ?2, ?3)",
+        [kind, subject, arrived],
+    )?;
+    Ok(added > 0)
 }
 
 /// Fails rather than fall back to the default if it can't be read, or the next
@@ -148,7 +161,7 @@ fn read_setting<T: DeserializeOwned + Default>(conn: &Connection, name: &str) ->
     }
 }
 
-/// Time-ordered and globally unique, so ids stay valid once devices sync.
+/// Time-ordered and globally unique, so ids stay valid on every computer.
 pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()
 }

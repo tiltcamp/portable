@@ -1,5 +1,5 @@
 # Which licenses the Rust libraries in Portable may use. Read by `mise run notices`.
-accepted = ["Apache-2.0", "MIT", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "MPL-2.0"]
+accepted = ["Apache-2.0", "MIT", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "MPL-2.0", "BSD-2-Clause", "CDLA-Permissive-2.0"]
 targets = [
   "aarch64-apple-darwin",
   "x86_64-apple-darwin",
