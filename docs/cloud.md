@@ -34,10 +34,11 @@ Three kinds of service, from least to most involvement:
 
 - **No server involved.** GitHub's device flow needs only a public ID. Google's desktop apps are
   issued a secret that isn't expected to stay secret. Portable talks to them directly.
-- **An ID page.** A fixed public page describing Portable (`sites/id`), for services using the new MCP
-  standard, who can then tell the user that Portable is asking. Not in use yet: everyone's Portable
-  shares it, so it must never let a service send its answer to just any program on the computer, as
-  addresses like `127.0.0.1` do. Until that is solved, Portable registers with each service instead.
+- **Registering by itself.** Most services let Portable register when someone signs in, and each
+  sign-in gets its own ID (built). The new MCP standard prefers one public ID page for all copies of an
+  app. We decided against it: whoever took over our domain could pose as Portable everywhere, and any
+  program on the computer could reuse an approval. Every service that reads such pages also lets apps
+  register. If one that people want stops, revisit it for that one only.
 - **A secret we hold.** Asana, HubSpot and Slack. Portable sends the sign-in code to our server,
   which adds the secret, passes it on, and returns the tokens. It stores and logs neither. Renewing
   a sign-in goes the same way, so these services stop working if our server is down for long.

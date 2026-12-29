@@ -104,9 +104,7 @@ itself leaves the last 20% of your plans for you, and never uses an app that won
 - `crates/desktop` is the desktop app (Tauri): a window around the same web UI. It bundles the
   `portable` program and drives it, so the background service is the same with or without it.
 - `ui` is the web UI (Svelte), embedded in the binary. It only talks to the HTTP API.
-- `sites/home` is useportable.app, and `sites/id` is id.useportable.app, whose `client.json` tells
-  services who Portable is. They know it by that address, so it can never move. `mise run sites:publish`
-  publishes both.
+- `sites/home` is useportable.app. `mise run sites:publish` publishes it.
 
 `tools` passes requests on to other MCP servers. It remembers what each offers, so listing tools
 never waits for one, connects when a tool is first used, shares that connection between apps, and

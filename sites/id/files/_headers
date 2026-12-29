@@ -1,6 +1,0 @@
-/*
-  X-Content-Type-Options: nosniff
-/client.json
-  ! Cache-Control
-  Cache-Control: public, max-age=300
-  Access-Control-Allow-Origin: *
