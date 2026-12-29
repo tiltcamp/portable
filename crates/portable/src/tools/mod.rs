@@ -61,6 +61,9 @@ struct Server {
     error: Option<String>,
     #[serde(default)]
     pass: Option<sign_in::Pass>,
+    /// Set if signing in goes by way of an app of the user's own.
+    #[serde(default)]
+    own: Option<sign_in::OwnApp>,
     /// Whether it is waiting for the user to sign in.
     #[serde(default)]
     signed_out: bool,
@@ -292,10 +295,11 @@ pub static OPERATIONS: &[Operation] = &[
         [],
         "Get an address where the user can sign in to a server, in their browser.",
         async |p, i| {
-            let How::Web { url, .. } = Servers::load(&p.store)?.get(&i.server)?.how.clone() else {
+            let server = Servers::load(&p.store)?.get(&i.server)?.clone();
+            let How::Web { url, .. } = &server.how else {
                 return Err(Error::Invalid("there is nothing to sign in to".into()));
             };
-            let attempt = sign_in::prepare(&p, &url, None)
+            let attempt = sign_in::prepare(&p, url, None, server.own.as_ref())
                 .await
                 .map_err(Error::Failed)?;
             json!({ "url": p.tools.attempts.expect(&i.server, attempt) })
@@ -357,6 +361,17 @@ struct Add {
     /// Environment variables for a command, or headers for a web address.
     #[serde(default)]
     keys: BTreeMap<String, String>,
+    /// For a service that only lets in apps it knows: one the user made there.
+    #[serde(default)]
+    app: Option<GivenApp>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GivenApp {
+    client_id: String,
+    #[serde(default)]
+    client_secret: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -435,6 +450,11 @@ struct Known {
     access: Access,
     /// Where to get a key, if it needs one.
     key_page: Option<String>,
+    /// Whose app it takes. The same one does for everything from one company.
+    app: Option<String>,
+    /// What to ask for when signing in, if the server doesn't say.
+    #[serde(default, skip_serializing)]
+    scopes: Vec<String>,
 }
 
 #[derive(PartialEq, Serialize, Deserialize)]
@@ -443,6 +463,8 @@ enum Access {
     SignIn,
     Key,
     Open,
+    /// It only lets in apps it knows, so the user has to make one there.
+    OwnApp,
 }
 
 /// The best known first. It is part of the program, so that looking through it
@@ -457,12 +479,17 @@ fn catalog(p: &Portable) -> Result<Value> {
         let same = |s: &Server| matches!(&s.how, How::Web { url, .. } if *url == known.url);
         servers.iter().any(same)
     };
+    let made = |family: &String| {
+        let mut own = servers.iter().filter_map(|s| s.own.as_ref());
+        own.any(|o| o.family == *family)
+    };
     let known = known().into_iter().map(|k| {
         let mut shown = json!(k);
         shown["added"] = json!(has(&k));
+        shown["app_made"] = json!(k.app.as_ref().is_some_and(made));
         shown
     });
-    Ok(json!({ "servers": known.collect::<Vec<_>>() }))
+    Ok(json!({ "servers": known.collect::<Vec<_>>(), "back": sign_in::back(p) }))
 }
 
 async fn add(p: &Portable, input: Add) -> Result<Value> {
@@ -472,7 +499,7 @@ async fn add(p: &Portable, input: Add) -> Result<Value> {
         Some(given) if !given.is_empty() => given,
         _ => name,
     };
-    connect(p, &name, how).await
+    connect(p, &name, how, input.app).await
 }
 
 async fn import(p: &Portable, input: Import) -> Result<Value> {
@@ -480,7 +507,7 @@ async fn import(p: &Portable, input: Import) -> Result<Value> {
         .into_iter()
         .find(|(app, name, _)| *app == input.app && *name == input.name)
         .ok_or_else(|| Error::NotFound(format!("\"{}\"", input.name)))?;
-    connect(p, &name, How::read(&entry)?).await
+    connect(p, &name, How::read(&entry)?, None).await
 }
 
 /// Portable's tools by way of Portable would only be there twice.
@@ -494,9 +521,50 @@ fn not_us(p: &Portable, how: How) -> Result<How> {
     Ok(how)
 }
 
+/// The app of the user's own to sign in with: the one given, or the one they
+/// made for something else from the same company.
+fn own_app(
+    how: &How,
+    given: Option<GivenApp>,
+    servers: &[Server],
+) -> Result<Option<sign_in::OwnApp>> {
+    let How::Web { url, headers } = how else {
+        return Ok(None);
+    };
+    let known = known().into_iter().find(|k| k.url == *url);
+    let family = known.as_ref().and_then(|k| k.app.clone());
+    if let Some(given) = given {
+        let id = given.client_id.trim().to_string();
+        if id.is_empty() {
+            return Err(Error::Invalid("the client ID is missing".into()));
+        }
+        let secret = given.client_secret.map(|s| s.trim().to_string());
+        return Ok(Some(sign_in::OwnApp {
+            family: family.unwrap_or_else(|| url.clone()),
+            id,
+            secret: secret.filter(|s| !s.is_empty()),
+        }));
+    }
+    let (Some(known), Some(family)) = (known, family) else {
+        return Ok(None);
+    };
+    if !headers.is_empty() {
+        return Ok(None);
+    }
+    let mut made = servers.iter().filter_map(|s| s.own.as_ref());
+    match made.find(|o| o.family == family) {
+        Some(own) => Ok(Some(own.clone())),
+        None => Err(Error::Invalid(format!(
+            "{} only lets in apps it knows, so it takes some setting up first. The Tools page \
+             in Portable shows how",
+            known.name
+        ))),
+    }
+}
+
 /// Adds a server if it works, so that a typing mistake is never saved. One that
 /// wants the user to sign in is added too, with the address for that.
-async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
+async fn connect(p: &Portable, name: &str, how: How, app: Option<GivenApp>) -> Result<Value> {
     let how = not_us(p, how)?;
     let name = text::short(name, 60);
     let servers = Servers::load(&p.store)?.0;
@@ -506,8 +574,14 @@ async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
             same.name
         )));
     }
+    let own = own_app(&how, app, &servers)?;
     let id = unique(&name, &servers);
-    let (connection, tools, attempt) = match connection::open(p, &id, &how).await {
+    let opened = match own {
+        // Some answer before anyone signs in, but then do nothing.
+        Some(_) => Err(Failure::SignedOut(None)),
+        None => connection::open(p, &id, &how).await,
+    };
+    let (connection, tools, attempt) = match opened {
         Ok((connection, tools)) => (Some(connection), tools, None),
         Err(Failure::SignedOut(challenge)) => {
             let How::Web { url, headers } = &how else {
@@ -516,7 +590,7 @@ async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
             if !headers.is_empty() {
                 return Err(Error::Failed("it didn't accept the key".into()));
             }
-            let attempt = sign_in::prepare(p, url, challenge.as_deref());
+            let attempt = sign_in::prepare(p, url, challenge.as_deref(), own.as_ref());
             let attempt = attempt.await.map_err(Error::Failed)?;
             (None, Vec::new(), Some(attempt))
         }
@@ -532,6 +606,7 @@ async fn connect(p: &Portable, name: &str, how: How) -> Result<Value> {
         off: BTreeSet::new(),
         error: None,
         pass: None,
+        own,
         signed_out: attempt.is_some(),
     };
     let mut shown = server.to_json();

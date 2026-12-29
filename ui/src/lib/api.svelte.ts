@@ -86,8 +86,11 @@ export interface KnownServer {
   name: string;
   about: string;
   url: string;
-  access: "sign-in" | "key" | "open";
+  access: "sign-in" | "key" | "open" | "own-app";
   key_page: string | null;
+  /** Whose app it takes, and whether the user has made that. */
+  app: string | null;
+  app_made: boolean;
   added: boolean;
 }
 /** One time that an app used a tool. */
@@ -271,13 +274,13 @@ export const api = {
     call<{ name: string; token: string }>("app/add", { name, read_only }),
   disconnect: (app: string) => call("app/disconnect", { app }),
   tools: () => call<{ servers: ToolServer[]; found: FoundServer[] }>("tool/list"),
-  addTools: (what: string, name: string, keys: Record<string, string>) =>
-    call<ToolServer>("tool/add", { what, name, keys }),
+  addTools: (what: string, name: string, keys: Record<string, string> = {}, app?: { client_id: string; client_secret: string }) =>
+    call<ToolServer>("tool/add", { what, name, keys, app }),
   importTools: (app: string, name: string) => call<ToolServer>("tool/import", { app, name }),
   signInTools: (server: string) => call<{ url: string }>("tool/sign_in", { server }).then((r) => r.url),
   switchTools: (server: string, on: boolean, tool?: string) => call("tool/switch", { server, on, tool }),
   refreshTools: (server: string) => call<ToolServer>("tool/refresh", { server }),
-  toolCatalog: () => call<{ servers: KnownServer[] }>("tool/catalog").then((r) => r.servers),
+  toolCatalog: () => call<{ servers: KnownServer[]; back: string }>("tool/catalog"),
   toolActivity: (limit: number) => call<{ uses: ToolUse[]; more: boolean }>("tool/activity", { limit }),
   toolIcon: (server: string) => call<{ image: string | null }>("tool/icon", { server }).then((r) => r.image),
   removeTools: (server: string) => call("tool/remove", { server }),

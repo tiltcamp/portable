@@ -28,15 +28,16 @@ async function check({ url, access }) {
     body: JSON.stringify(hello),
   });
   await response.body?.cancel();
-  const expected = access === "open" ? 200 : 401;
-  if (response.status !== expected) return `answered ${response.status}, not ${expected}`;
-  if (access !== "sign-in") return;
+  // Google's say hello to anyone, but then do nothing until they sign in.
+  const expected = { open: [200], "own-app": [200, 401] }[access] ?? [401];
+  if (!expected.includes(response.status)) return `answered ${response.status}`;
+  if (access === "open" || access === "key") return;
   const told = /resource_metadata="?([^",\s]+)/.exec(response.headers.get("WWW-Authenticate") ?? "")?.[1];
   const resource = await first([...(told ? [told] : []), ...about(url, "oauth-protected-resource")]);
   const issuer = resource?.authorization_servers?.[0] ?? new URL(url).origin;
   const signIn = await first([...about(issuer, "oauth-authorization-server"), ...about(issuer, "openid-configuration"), `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`]);
   if (!signIn) return "doesn't say how to sign in";
-  if (!signIn.registration_endpoint) return "no longer lets new apps sign in";
+  if (access === "sign-in" && !signIn.registration_endpoint) return "no longer lets new apps sign in";
 }
 
 const problems = await Promise.all(

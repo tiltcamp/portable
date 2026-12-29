@@ -504,7 +504,7 @@ test("pick a well-known service", async ({ page, portable }) => {
   await expect(services).toHaveCount(8);
   await page.getByRole("button", { name: /^Show all/ }).click();
   expect(await services.count()).toBeGreaterThan(30);
-  await page.getByLabel("Search services").fill("issues pull");
+  await page.getByLabel("Search services").fill("issues pull requests");
   await expect(services).toHaveCount(1);
   // It takes a key, so that is asked for before anything is sent anywhere.
   await services.click();
@@ -583,4 +583,50 @@ test("sign in to a tool server", async ({ page, context, portable }) => {
   } finally {
     sample.kill();
   }
+});
+
+test("sign in with an app of one's own", async ({ page, context, portable }) => {
+  const sample = spawn(process.execPath, [join(import.meta.dirname, "../../scripts/sample-tools.mjs"), "--web", "0", "--own-app"]);
+  try {
+    const url: string = await new Promise((resolve) => sample.stdout.once("data", (d) => resolve(String(d).trim())));
+    await page.goto(portable.link());
+    await page.getByRole("link", { name: "Tools" }).click();
+    await page.getByRole("button", { name: "Add one that isn't listed" }).click();
+    await page.getByLabel("Address, command or settings").fill(url);
+    await page.getByLabel("Name").fill("Weather");
+    const add = page.getByRole("button", { name: "Add", exact: true });
+    await add.click();
+    await expect(page.getByRole("alert")).toContainText("doesn't let people sign in from Portable");
+    await page.getByText("It gave me a client ID").click();
+    await expect(page.getByText(`${new URL(page.url()).origin}/signed-in`)).toBeVisible();
+    await page.getByLabel("Client ID").fill("mine");
+    await page.getByLabel("Client secret").fill("sample-secret");
+    await add.click();
+    const [other] = await Promise.all([context.waitForEvent("page"), page.getByRole("link", { name: "Sign in" }).click()]);
+    await other.getByRole("link", { name: "Allow" }).click();
+    await expect(other.getByRole("heading", { name: "You're signed in" })).toBeVisible();
+    await expect(page.getByText("3 tools.")).toBeVisible({ timeout: 8_000 });
+    expect(JSON.stringify(portable.cli("tool", "list"))).not.toContain("sample-secret");
+  } finally {
+    sample.kill();
+  }
+});
+
+test("set up Google once, for all of it", async ({ page, portable }) => {
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: "Tools" }).click();
+  await page.getByLabel("Search services").fill("google");
+  const services = page.getByRole("list", { name: "Services" }).getByRole("button");
+  await expect(services.filter({ hasText: "Gmail" })).toBeVisible();
+  expect(await services.count()).toBeGreaterThan(6);
+  await page.getByRole("button", { name: /^Google Drive/ }).click();
+  await expect(page.getByRole("link", { name: "Open its setup page" })).toHaveAttribute("href", /^https:\/\/console\.cloud\.google\.com\//);
+  // What its download holds fills in both.
+  await page.getByLabel("Client ID").evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text", JSON.stringify({ installed: { client_id: "mine", client_secret: "hunter2" } }));
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByLabel("Client ID")).toHaveValue("mine");
+  await expect(page.getByLabel("Client secret")).toHaveValue("hunter2");
 });

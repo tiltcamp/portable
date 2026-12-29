@@ -1,7 +1,7 @@
 //! Signing in to servers on the web, in the user's own browser (OAuth). They
 //! come back to an address of ours, which finishes the job.
 
-use super::{How, Servers, note, update};
+use super::{How, Servers, connection::Failure, known, note, update};
 use crate::{operation::Portable, store::Store, text};
 use reqwest::{Url, redirect::Policy};
 use rmcp::transport::{
@@ -32,6 +32,15 @@ pub struct Pass {
     secret: Option<String>,
 }
 
+/// How a service knows an app that the user made there.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct OwnApp {
+    /// What else it can be used for: the company, or just the one address.
+    pub family: String,
+    pub id: String,
+    pub secret: Option<String>,
+}
+
 /// Sign-ins that have begun, by the secret their browser has to come back with.
 #[derive(Clone, Default)]
 pub struct Attempts(Arc<Mutex<HashMap<String, Attempt>>>);
@@ -47,12 +56,19 @@ pub struct Attempt {
     pub url: String,
 }
 
-fn back(p: &Portable) -> String {
+/// Our address for that, which some services have to be told beforehand.
+pub fn back(p: &Portable) -> String {
     format!("http://127.0.0.1:{}{PATH}", p.port)
 }
 
-/// Finds out how to sign in to a server, and introduces Portable to it.
-pub async fn prepare(p: &Portable, address: &str, challenge: Option<&str>) -> Result<Attempt> {
+/// Finds out how to sign in to a server, and introduces Portable to it, unless
+/// the user has made an app for that.
+pub async fn prepare(
+    p: &Portable,
+    address: &str,
+    challenge: Option<&str>,
+    own: Option<&OwnApp>,
+) -> Result<Attempt> {
     let no_way = "it needs a key, and doesn't let people sign in from Portable. If it gives \
                   out API keys, add one";
     let work = async {
@@ -61,12 +77,30 @@ pub async fn prepare(p: &Portable, address: &str, challenge: Option<&str>) -> Re
         manager.set_credential_store(received.clone());
         let found = manager.resolve_metadata_from_challenge(challenge).await?;
         manager.set_metadata(found.metadata);
-        let scopes = manager.select_initial_scopes(&[]).await;
+        // Some list everything there is, which is more than they need.
+        let enough = known().into_iter().find(|k| k.url == address);
+        let scopes = match enough {
+            Some(known) if !known.scopes.is_empty() => known.scopes,
+            _ => manager.select_initial_scopes(&[]).await,
+        };
         let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
-        let us = manager
-            .register_client("Portable", &back(p), &scopes)
-            .await?;
-        let url = manager.get_authorization_url(&scopes).await?;
+        let us = match own {
+            Some(own) => {
+                let mut us = OAuthClientConfig::new(&own.id, back(p));
+                us.client_secret = own.secret.clone();
+                manager.configure_client(us.clone())?;
+                us
+            }
+            None => {
+                let name = "Portable";
+                manager.register_client(name, &back(p), &scopes).await?
+            }
+        };
+        let mut url = manager.get_authorization_url(&scopes).await?;
+        // Google's own way of asking for more than an hour.
+        if url.starts_with("https://accounts.google.com/") {
+            url += "&access_type=offline&prompt=consent";
+        }
         Ok(Attempt {
             server: String::new(),
             manager,
@@ -216,13 +250,22 @@ pub async fn client(
     p: &Portable,
     id: &str,
     how: &How,
-) -> Result<Option<AuthClient<reqwest::Client>>> {
+) -> std::result::Result<Option<AuthClient<reqwest::Client>>, Failure> {
     let How::Web { url, .. } = how else {
         return Ok(None);
     };
     let mut servers = Servers::load(&p.store).map_err(|e| e.to_string())?;
-    let Some(pass) = servers.get(id).ok().and_then(|s| s.pass.take()) else {
+    let Ok(server) = servers.get(id) else {
         return Ok(None);
+    };
+    // Some of these answer anyone, but then do nothing.
+    let must = server.own.is_some();
+    let Some(pass) = server.pass.take() else {
+        return if must {
+            Err(Failure::SignedOut(None))
+        } else {
+            Ok(None)
+        };
     };
     let connect = async {
         let mut manager = AuthorizationManager::new(url.as_str()).await?;
@@ -240,7 +283,10 @@ pub async fn client(
         let http = reqwest::Client::builder().redirect(same_site()).build()?;
         Ok(Some(AuthClient::new(http, manager)))
     };
-    connect.await.map_err(|e: AuthError| e.to_string())
+    match connect.await.map_err(|e: AuthError| e.to_string())? {
+        None if must => Err(Failure::SignedOut(None)),
+        client => Ok(client),
+    }
 }
 
 /// Elsewhere has no business with the user's pass.

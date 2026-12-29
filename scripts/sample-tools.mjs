@@ -1,6 +1,7 @@
 // A small MCP server with made-up answers, for the development copy and tests.
 //   node sample-tools.mjs               over standard input
 //   node sample-tools.mjs --web <port>  over HTTP, for those who sign in first
+//   node sample-tools.mjs --web <port> --own-app   and only with an app they made there
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
@@ -29,7 +30,8 @@ function reply(message) {
 
 function web(port) {
   const codes = new Map();
-  let access, refresh, clientSecret, refreshes = 0;
+  const own = process.argv.includes("--own-app");
+  let access, refresh, clientSecret = own ? "sample-secret" : undefined, refreshes = 0;
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const part of request) body += part;
@@ -41,9 +43,9 @@ function web(port) {
     };
     if (pathname === "/.well-known/oauth-protected-resource") return send(200, { resource: `${base}/mcp`, authorization_servers: [base] });
     if (pathname === "/.well-known/oauth-authorization-server")
-      return send(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/register`,
+      return send(200, { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, ...(own ? {} : { registration_endpoint: `${base}/register` }),
         response_types_supported: ["code"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"] });
-    if (pathname === "/register") {
+    if (pathname === "/register" && !own) {
       clientSecret = randomUUID();
       return send(201, { ...JSON.parse(body), client_id: "portable", client_secret: clientSecret });
     }

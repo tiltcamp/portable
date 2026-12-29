@@ -16,9 +16,10 @@
 
   const FEW = 8;
   let known = $state.raw<KnownServer[]>([]);
+  let back = $state("");
   let query = $state("");
   let all = $state(false);
-  /** The one that needs a key, or "other" for one that isn't listed. */
+  /** The one that needs a key or an app, or "other" for one that isn't listed. */
   let form = $state.raw<KnownServer | "other" | null>(null);
   let adding = $state.raw<KnownServer | null>(null);
   const loading = new Action();
@@ -26,23 +27,23 @@
 
   $effect(() => {
     void have;
-    loading.run(async () => void (known = await api.toolCatalog()));
+    loading.run(async () => void ({ servers: known, back } = await api.toolCatalog()));
   });
 
   const words = $derived(query.toLowerCase().split(/\s+/).filter(Boolean));
-  const matches = $derived(known.filter((k) => words.every((w) => `${k.name} ${k.about}`.toLowerCase().includes(w))));
+  const matches = $derived(known.filter((k) => words.every((w) => `${k.name} ${k.about} ${k.app ?? ""}`.toLowerCase().includes(w))));
   const shown = $derived(all || words.length ? matches : matches.slice(0, FEW));
 
   async function pick(server: KnownServer) {
-    if (server.access === "key") return void (form = server);
+    if (server.access === "key" || (server.access === "own-app" && !server.app_made)) return void (form = server);
     adding = server;
-    await action.run(async () => done(await api.addTools(server.url, server.name, {})));
+    await action.run(async () => done(await api.addTools(server.url, server.name)));
     adding = null;
   }
 </script>
 
 {#if form}
-  <AddServer known={form === "other" ? undefined : form} done={async (server) => { await done(server); form = null; }} close={() => (form = null)} />
+  <AddServer {back} known={form === "other" ? undefined : form} done={async (server) => { await done(server); form = null; }} close={() => (form = null)} />
 {:else}
   <h2>Add tools</h2>
   <p class="muted">Each of these is run by the company itself. Your apps can send it whatever they are working on.</p>

@@ -61,8 +61,12 @@ tool server's instructions give you. Every connected app then gets its tools thr
 those limited to reading memory. Switch off any server or single tool for all apps at once. Portable
 also finds servers already set up in Claude Code, Claude Desktop and Codex, and can copy them.
 
-If a server wants you to sign in, Portable gives you a link for that and keeps you signed in. Some, such
-as GitHub's, only let apps they have approved do this; give those an API key instead.
+If a server wants you to sign in, Portable gives you a link for that and keeps you signed in. Some only let
+in apps they know. For Google, Asana, Box and HubSpot, the Tools page shows how to make an app there that is
+just for you; for Google, one does for Gmail, Drive, Calendar, Docs and the rest. GitHub takes an API key.
+
+Portable uses the version of Google's servers that leaves out what Google wants approved each time, such as
+sending mail, sharing files and deleting events.
 
 The Tools page and `portable tool activity` show which app used which tool in the last 30 days, and
 whether it worked. Apart from error messages, what was sent or came back isn't kept.

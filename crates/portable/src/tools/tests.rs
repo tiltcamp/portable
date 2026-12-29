@@ -151,6 +151,7 @@ fn server(id: &str, tools: &[&str]) -> Server {
         off: BTreeSet::new(),
         error: None,
         pass: None,
+        own: None,
         signed_out: false,
     }
 }
@@ -334,6 +335,7 @@ fn the_catalog_can_be_added() {
         assert!(matches!(how, How::Web { url, .. } if url == k.url && url.starts_with("https://")));
         assert!(!k.name.is_empty() && k.about.len() <= 60, "{}", k.about);
         assert_eq!(k.key_page.is_some(), k.access == Access::Key, "{}", k.name);
+        assert_eq!(k.app.is_some(), k.access == Access::OwnApp, "{}", k.name);
     }
     let urls: BTreeSet<_> = servers.iter().map(|k| &k.url).collect();
     assert_eq!(urls.len(), servers.len());
@@ -350,4 +352,28 @@ fn the_catalog_can_be_added() {
         (&list[0]["added"], &list[1]["added"]),
         (&json!(true), &json!(false))
     );
+}
+
+#[test]
+fn an_app_made_once_does_for_the_whole_company() {
+    let find = |name: &str| known().into_iter().find(|k| k.name == name).unwrap();
+    let how = |name: &str| parse(&find(name).url).unwrap().how;
+    let refused = own_app(&how("Gmail"), None, &[]).err().unwrap();
+    assert!(refused.to_string().contains("Tools page"), "{refused}");
+
+    let given = GivenApp {
+        client_id: " mine ".into(),
+        client_secret: Some("hunter2\n".into()),
+    };
+    let own = own_app(&how("Gmail"), Some(given), &[]).unwrap().unwrap();
+    assert_eq!((&*own.id, own.secret.as_deref()), ("mine", Some("hunter2")));
+    let mut gmail = server("gmail", &[]);
+    gmail.how = how("Gmail");
+    gmail.own = Some(own);
+    assert!(!gmail.to_json().to_string().contains("hunter2"));
+    let have = [gmail];
+    let own = |name: &str| own_app(&how(name), None, &have);
+    assert_eq!(own("Google Drive").unwrap().unwrap().id, "mine");
+    assert!(own("Asana").is_err());
+    assert!(own("Notion").unwrap().is_none());
 }
