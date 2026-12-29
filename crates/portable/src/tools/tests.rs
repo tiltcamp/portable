@@ -323,3 +323,31 @@ fn a_use_is_on_record_however_it_ends() {
     let uses = t.owner("tool.activity", json!({}))["uses"].clone();
     assert_eq!(uses.as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn the_catalog_can_be_added() {
+    let t = Test::new();
+    let servers = known();
+    for k in &servers {
+        // Added the way it is listed, or it wouldn't be recognised afterwards.
+        let how = parse(&k.url).unwrap().how;
+        assert!(matches!(how, How::Web { url, .. } if url == k.url && url.starts_with("https://")));
+        assert!(!k.name.is_empty() && k.about.len() <= 60, "{}", k.about);
+        assert_eq!(k.key_page.is_some(), k.access == Access::Key, "{}", k.name);
+    }
+    let urls: BTreeSet<_> = servers.iter().map(|k| &k.url).collect();
+    assert_eq!(urls.len(), servers.len());
+
+    let mut have = server("notes", &[]);
+    have.how = parse(&servers[0].url).unwrap().how;
+    update(&t.portable.store, |s| {
+        s.0 = vec![have];
+        Ok(())
+    })
+    .unwrap();
+    let list = t.owner("tool.catalog", json!({}))["servers"].clone();
+    assert_eq!(
+        (&list[0]["added"], &list[1]["added"]),
+        (&json!(true), &json!(false))
+    );
+}

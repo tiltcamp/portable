@@ -81,6 +81,15 @@ export interface ToolServer {
   sign_in_url?: string;
   tools: Tool[];
 }
+/** One that Portable knows about, which anyone can add. */
+export interface KnownServer {
+  name: string;
+  about: string;
+  url: string;
+  access: "sign-in" | "key" | "open";
+  key_page: string | null;
+  added: boolean;
+}
 /** One time that an app used a tool. */
 export interface ToolUse {
   id: string;
@@ -268,6 +277,7 @@ export const api = {
   signInTools: (server: string) => call<{ url: string }>("tool/sign_in", { server }).then((r) => r.url),
   switchTools: (server: string, on: boolean, tool?: string) => call("tool/switch", { server, on, tool }),
   refreshTools: (server: string) => call<ToolServer>("tool/refresh", { server }),
+  toolCatalog: () => call<{ servers: KnownServer[] }>("tool/catalog").then((r) => r.servers),
   toolActivity: (limit: number) => call<{ uses: ToolUse[]; more: boolean }>("tool/activity", { limit }),
   toolIcon: (server: string) => call<{ image: string | null }>("tool/icon", { server }).then((r) => r.image),
   removeTools: (server: string) => call("tool/remove", { server }),

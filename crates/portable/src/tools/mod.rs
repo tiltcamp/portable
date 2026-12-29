@@ -270,6 +270,14 @@ pub static OPERATIONS: &[Operation] = &[
         async |p, i| add(&p, i).await?
     ),
     op!(
+        "tool.catalog",
+        Nothing,
+        Admin,
+        [read_only],
+        "List well-known servers, each run by the company it is for, that can be added.",
+        |p, _caller, _i| catalog(p)?
+    ),
+    op!(
         "tool.import",
         Import,
         Admin,
@@ -414,6 +422,47 @@ fn list(p: &Portable) -> Result<Value> {
     };
     let servers: Vec<_> = servers.iter().map(shown).collect();
     Ok(json!({ "servers": servers, "found": found }))
+}
+
+/// A server that is easy to add because Portable already knows where it is.
+/// `mise run catalog` checks that they are still there.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Known {
+    name: String,
+    about: String,
+    url: String,
+    access: Access,
+    /// Where to get a key, if it needs one.
+    key_page: Option<String>,
+}
+
+#[derive(PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Access {
+    SignIn,
+    Key,
+    Open,
+}
+
+/// The best known first. It is part of the program, so that looking through it
+/// tells nobody anything.
+fn known() -> Vec<Known> {
+    serde_json::from_str(include_str!("catalog.json")).expect("checked by a test")
+}
+
+fn catalog(p: &Portable) -> Result<Value> {
+    let servers = Servers::load(&p.store)?.0;
+    let has = |known: &Known| {
+        let same = |s: &Server| matches!(&s.how, How::Web { url, .. } if *url == known.url);
+        servers.iter().any(same)
+    };
+    let known = known().into_iter().map(|k| {
+        let mut shown = json!(k);
+        shown["added"] = json!(has(&k));
+        shown
+    });
+    Ok(json!({ "servers": known.collect::<Vec<_>>() }))
 }
 
 async fn add(p: &Portable, input: Add) -> Result<Value> {

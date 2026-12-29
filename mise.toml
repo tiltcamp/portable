@@ -117,3 +117,7 @@ run = "cargo fmt --all"
 [tasks.check]
 description = "Everything that should pass before a commit"
 depends = ["lint", "test", "test:ui"]
+
+[tasks.catalog]
+description = "Check that the well-known tool servers are still where Portable expects"
+run = "node scripts/check-catalog.mjs"

@@ -1,12 +1,18 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { Action } from "../lib/action.svelte";
-  import { api, type ToolServer } from "../lib/api.svelte";
+  import { api, type KnownServer, type ToolServer } from "../lib/api.svelte";
   import Trouble from "./Trouble.svelte";
 
-  let { done, close }: { done: (server: ToolServer) => unknown; close: () => void } = $props();
+  let { known, done, close }: {
+    /** One that only needs a key. */
+    known?: KnownServer;
+    done: (server: ToolServer) => unknown;
+    close: () => void;
+  } = $props();
 
-  let what = $state("");
-  let name = $state("");
+  let what = $state(untrack(() => known?.url ?? ""));
+  let name = $state(untrack(() => known?.name ?? ""));
   let key = $state("");
   let variables = $state("");
   const action = new Action();
@@ -33,8 +39,16 @@
   }
 </script>
 
-<h2>Add a tool server</h2>
+<h2>Add {known?.name ?? "a tool server"}</h2>
 <form onsubmit={add}>
+  {#if known}
+    <p class="muted">{known.name} doesn't let people sign in from Portable yet, so it needs a key. <a href={known.key_page} target="_blank" rel="noopener noreferrer">Create one on its website</a>, then paste it here. Your apps can do whatever the key allows.</p>
+    <label class="field">
+      <span>API key</span>
+      <!-- svelte-ignore a11y_autofocus: they just asked for this -->
+      <input type="password" bind:value={key} required autofocus autocomplete="off" />
+    </label>
+  {:else}
   <label class="field">
     <span>Address, command or settings</span>
     <!-- svelte-ignore a11y_autofocus: they just asked for this -->
@@ -59,8 +73,9 @@
     <span>Name</span>
     <input bind:value={name} maxlength="60" placeholder="Leave empty to have Portable pick one" />
   </label>
+  {/if}
   <p class="small muted">
-    {web ? "Your apps can send it whatever they are working on, so add only servers you trust."
+    {known ? "" : web ? "Your apps can send it whatever they are working on, so add only servers you trust."
       : "This runs a program on your computer, so add only servers you trust."}
     Keys are kept in Portable's encrypted database.
   </p>

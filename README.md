@@ -55,7 +55,8 @@ does it. Turn it off on the Dreaming page, or remove an app under Settings to ne
 
 ### Tools
 
-On the Tools page, or with `portable tool add`, paste a web address, a command or the JSON that a
+The Tools page lists well-known services to add, each run by the company itself. For any other, there or
+with `portable tool add`, paste a web address, a command or the JSON that a
 tool server's instructions give you. Every connected app then gets its tools through Portable, except
 those limited to reading memory. Switch off any server or single tool for all apps at once. Portable
 also finds servers already set up in Claude Code, Claude Desktop and Codex, and can copy them.

@@ -8,7 +8,7 @@
   import Page from "../ui/Page.svelte";
   import SourceMark from "../ui/SourceMark.svelte";
   import Activity from "./Activity.svelte";
-  import AddServer from "./AddServer.svelte";
+  import Catalog from "./Catalog.svelte";
   import Server from "./Server.svelte";
   import Trouble from "./Trouble.svelte";
 
@@ -83,10 +83,10 @@
     {/if}
 
     <section>
-      {#if adding}
-        <AddServer {done} close={() => ((adding = false), focusOn("main h1"))} />
+      {#if adding || !servers.length}
+        <Catalog have={servers.length} {done} close={servers.length ? () => ((adding = false), focusOn("main h1")) : undefined} />
       {:else}
-        <div><button class={{ primary: !servers.length && !usable.length }} onclick={() => ((adding = true), (added = null))}><Icon name="plus" /> Add a tool server</button></div>
+        <div><button onclick={() => ((adding = true), (added = null))}><Icon name="plus" /> Add tools</button></div>
       {/if}
     </section>
 

@@ -458,7 +458,7 @@ test("add a tool server, switch things off, and remove it", async ({ page, porta
     (await mcp("tools/list")).tools.map((t: any) => t.name).filter((n: string) => n.includes("__"));
 
   await page.getByRole("link", { name: "Tools" }).click();
-  await page.getByRole("button", { name: "Add a tool server" }).click();
+  await page.getByRole("button", { name: "Add one that isn't listed" }).click();
   const what = page.getByLabel("Address, command or settings");
   await what.fill("https://example.com/mcp");
   await expect(page.getByLabel("API key")).toBeVisible();
@@ -495,6 +495,25 @@ test("add a tool server, switch things off, and remove it", async ({ page, porta
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("switch")).toHaveCount(0);
   expect(portable.cli("tool", "list").servers).toEqual([]);
+});
+
+test("pick a well-known service", async ({ page, portable }) => {
+  await page.goto(portable.link());
+  await page.getByRole("link", { name: "Tools" }).click();
+  const services = page.getByRole("list", { name: "Services" }).getByRole("button");
+  await expect(services).toHaveCount(8);
+  await page.getByRole("button", { name: /^Show all/ }).click();
+  expect(await services.count()).toBeGreaterThan(30);
+  await page.getByLabel("Search services").fill("issues pull");
+  await expect(services).toHaveCount(1);
+  // It takes a key, so that is asked for before anything is sent anywhere.
+  await services.click();
+  await expect(page.getByRole("heading", { name: "Add GitHub" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Create one on its website" })).toHaveAttribute("href", /^https:\/\/github\.com\//);
+  await expect(page.getByLabel("API key")).toBeFocused();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByLabel("Search services").fill("no such thing");
+  await expect(page.getByRole("status")).toContainText("Nothing here matches.");
 });
 
 test("share a tool server that another app has", async ({ page, portable }) => {
@@ -538,7 +557,7 @@ test("sign in to a tool server", async ({ page, context, portable }) => {
     };
 
     await page.getByRole("link", { name: "Tools" }).click();
-    await page.getByRole("button", { name: "Add a tool server" }).click();
+    await page.getByRole("button", { name: "Add one that isn't listed" }).click();
     await page.getByLabel("Address, command or settings").fill(url);
     await page.getByLabel("Name").fill("Weather");
     await page.getByRole("button", { name: "Add", exact: true }).click();
