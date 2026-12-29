@@ -4,8 +4,8 @@
   import { ago, exact } from "../lib/format";
   import SourceMark from "../ui/SourceMark.svelte";
 
-  /** What apps have used tools for lately. Shows nothing until one has. */
-  let uses = $state.raw<ToolUse[]>([]);
+  /** What apps have used tools for lately. */
+  let uses = $state.raw<ToolUse[] | null>(null);
   let more = $state(false);
   let limit = $state(5);
   const loading = new Action();
@@ -18,10 +18,11 @@
   });
 </script>
 
-{#if uses.length}
+{#if uses}
   <section aria-labelledby="activity">
     <h2 id="activity">Recent activity</h2>
     <p class="muted">Which app used which tool in the last 30 days. Apart from error messages, what was sent or came back isn't kept.</p>
+    {#if !uses.length}<p>Nothing yet. The next time a connected app uses one of these tools, it shows here.</p>{:else}
     <ul class="rows">
       {#each uses as u (u.id)}
         <li>
@@ -34,6 +35,7 @@
         </li>
       {/each}
     </ul>
+    {/if}
     {#if more}<div><button onclick={() => (limit = limit < 25 ? 25 : limit + 50)}>Show more</button></div>{/if}
   </section>
 {/if}

@@ -475,9 +475,10 @@ test("add a tool server, switch things off, and remove it", async ({ page, porta
   await expect(picture).toHaveAttribute("src", /^data:image\/svg/, { timeout: 8_000 });
   await expect.poll(() => picture.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   expect(await offered()).toEqual(["weather__forecast", "weather__tides", "weather__set_alert"]);
+  const activity = page.getByRole("region", { name: "Recent activity" });
+  await expect(activity).toContainText("Nothing yet.");
   const answer = await mcp("tools/call", { name: "weather__forecast", arguments: { place: "Leith" } });
   expect(answer.content[0].text).toBe("forecast for Leith: light rain, with a key");
-  const activity = page.getByRole("region", { name: "Recent activity" });
   await expect(activity.getByRole("listitem")).toContainText("Forecast in Weather", { timeout: 8_000 });
   await expect(activity).not.toContainText("Leith");
 

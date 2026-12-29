@@ -90,7 +90,7 @@
       {/if}
     </section>
 
-    <Activity />
+    {#if servers.length}<Activity />{/if}
 
     {#if found.length}
       <section>
