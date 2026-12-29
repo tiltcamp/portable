@@ -241,6 +241,8 @@ async fn stay_reachable(p: Portable, mut endpoint: Endpoint) {
         }
         if timeout(wait, endpoint.online()).await.is_ok() {
             wait = RELAY_GONE;
+            // This computer was asleep or offline, and may have missed something.
+            p.sync.wake.notify_one();
             continue;
         }
         if endpoint.is_closed() {

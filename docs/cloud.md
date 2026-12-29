@@ -60,6 +60,7 @@ iroh's public one for now, which is for development only, so we run our own befo
 goes directly. So:
 
 - a computer with no others never contacts one (built);
+- a computer syncs when something changes, and when it comes back, not every few minutes (built);
 - only sync goes through it, not files or forwarding, which have their own limits;
 - it limits connections and traffic. Portable sends slower than that, so sign-ins aren't held up (built);
 - there are at least two, and Portable moves to another within seconds if one is down (built);

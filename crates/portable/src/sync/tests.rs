@@ -451,8 +451,12 @@ fn a_computer_that_is_removed_lets_go_of_sign_ins() {
 
 /// One like ours, which lets each computer send this much a second.
 fn relay(limit: u32) -> (Server, RelayUrl) {
+    relay_at("127.0.0.1:0", limit)
+}
+
+fn relay_at(address: &str, limit: u32) -> (Server, RelayUrl) {
     let (_, server_config) = testing::self_signed_tls_certs_and_config();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = std::net::TcpListener::bind(address).unwrap();
     let url = format!("https://{}", listener.local_addr().unwrap());
     let url: RelayUrl = url.parse().unwrap();
     let certificate = CertConfig::Manual { server_config };
@@ -542,4 +546,26 @@ fn computers_move_to_another_relay_when_theirs_goes_away() {
     expire(&sample);
     works(&a);
     works(&b);
+}
+
+#[test]
+fn a_computer_that_was_offline_looks_for_what_it_missed() {
+    let (first, url) = relay(1 << 20);
+    let [a, b] = apart(std::slice::from_ref(&url));
+    let code = a.owner("sync.invite", json!({}))["invite"]["code"].clone();
+    b.owner("sync.join", json!({ "code": code }));
+    go(&a);
+    assert!(go(&b));
+    let woken = |t: &Test, within| {
+        let wake = t.portable.sync.wake.notified();
+        wait(async { tokio::time::timeout(within, wake).await.is_ok() })
+    };
+    // From joining.
+    woken(&b, std::time::Duration::from_millis(100));
+    assert!(!woken(&b, std::time::Duration::from_secs(1)));
+    wait(first.shutdown()).unwrap();
+    let address = url.to_string().replace("https://", "");
+    let _again = relay_at(address.trim_end_matches('/'), 1 << 20);
+    assert!(woken(&b, std::time::Duration::from_secs(15)));
+    assert!(go(&b));
 }

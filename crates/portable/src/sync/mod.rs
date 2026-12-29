@@ -27,8 +27,9 @@ use std::{
 use tokio::sync::Notify;
 
 const SETTING: &str = "sync";
-/// In case a change was missed, such as while asleep.
-const EVERY: Duration = Duration::from_secs(5 * 60);
+/// In case a change was missed. Changes are sent as they are made, and a computer
+/// that comes back asks for what it missed, so there is seldom anything.
+const EVERY: Duration = Duration::from_secs(30 * 60);
 /// How long a computer that was here has to be missing.
 const SURELY_OFF: Duration = Duration::from_secs(2 * 60);
 /// While an app waits to use a sign-in.
@@ -255,13 +256,16 @@ fn status(p: &Portable) -> Result<Value> {
         .as_ref()
         .map(|i| json!({ "code": i.code, "seconds": left(i).as_secs() }));
     let trouble = p.sync.trouble();
+    let missing = p.sync.missing();
+    // One that was just added takes a few seconds to find.
+    let settled = |id: &str| missing.get(id).is_none_or(|s| s.elapsed().as_secs() > 15);
     let computers: Vec<_> = p
         .store
         .computers()?
         .into_iter()
         .map(|c| {
             json!({ "id": c.id, "name": c.name, "synced_at": c.synced_at,
-                    "trouble": trouble.get(&c.id) })
+                    "trouble": trouble.get(&c.id).filter(|_| settled(&c.id)) })
         })
         .collect();
     Ok(json!({

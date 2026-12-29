@@ -341,9 +341,9 @@ impl Store {
         Ok(self.conn().query_row(sql, [id], |r| r.get(0)).optional()?)
     }
 
-    /// Whether a computer was in touch in the last quarter of an hour.
+    /// Whether a computer was in touch lately, allowing for a check that was missed.
     pub fn synced_lately(&self, computer: &str) -> Result<bool> {
-        let sql = "SELECT julianday('now') - julianday(synced_at) < 15.0 / 1440
+        let sql = "SELECT julianday('now') - julianday(synced_at) < 40.0 / 1440
                    FROM computers WHERE id = ?1";
         let lately = self.conn().query_row(sql, [computer], |r| r.get(0));
         Ok(lately.optional()?.flatten().unwrap_or(false))
@@ -378,7 +378,7 @@ impl Store {
     pub fn ahead(&self, me: &str) -> Result<i64> {
         Ok(self.conn().query_row(
             "SELECT count(*) FROM computers WHERE removed_at IS NULL AND id < ?1
-             AND julianday('now') - julianday(synced_at) < 15.0 / 1440",
+             AND julianday('now') - julianday(synced_at) < 40.0 / 1440",
             [me],
             |r| r.get(0),
         )?)
