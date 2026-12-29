@@ -8,6 +8,8 @@
   let sync = $state.raw<Sync | null>(null);
   let entering = $state(false);
   let code = $state("");
+  let choosing = $state(false);
+  let address = $state("");
   let removing = $state.raw<Computer | null>(null);
   let leaving = $state(false);
   const action = new Action();
@@ -36,6 +38,14 @@
       code = "";
     }
   }
+  async function choose(event: SubmitEvent) {
+    event.preventDefault();
+    if (await act(() => api.useServer(address))) choosing = false;
+  }
+  function cancel() {
+    entering = choosing = false;
+    action.error = "";
+  }
   const focus = (node: HTMLElement) => node.focus();
 </script>
 
@@ -43,7 +53,7 @@
   <h2>Your computers</h2>
   <p class="muted">Have the same memories and tools on all of them. They connect straight to each other where they can, and nobody else can read what they send. Two computers sync while both are on.</p>
   {#if action.error}<p class="error" role="alert">{action.error}</p>{/if}
-  {#if sync?.removed}<Notice tone="problem">This computer was removed by another one. Everything is still here, but no longer syncs.</Notice>{/if}
+  {#if sync?.removed}<Notice tone="problem">This computer was removed by another one. Your memories and tools are still here, but no longer sync, and you'd have to sign in to the tools again.</Notice>{/if}
 
   {#if others.length}
     <ul class="rows" aria-label="Your computers">
@@ -76,7 +86,7 @@
       <div class="row">
         <input id="code" bind:value={code} autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="7KQM-4XPD-9RTV" {@attach focus} />
         <button class="primary" disabled={action.busy || !code.trim()}>{action.busy ? "Connecting…" : "Connect"}</button>
-        <button type="button" onclick={() => (entering = false)}>Cancel</button>
+        <button type="button" onclick={cancel}>Cancel</button>
       </div>
       <p class="small muted">Each computer will get the other's memories, and its tools with your sign-ins.</p>
     </form>
@@ -85,6 +95,31 @@
       <button disabled={action.busy} onclick={() => act(api.inviteComputer)}>Show a code</button>
       <button disabled={action.busy} onclick={() => (entering = true)}>Enter a code</button>
     </div>
+  {/if}
+
+  {#if choosing}
+    <form onsubmit={choose}>
+      <label for="server">Your server's address</label>
+      <div class="row">
+        <input id="server" bind:value={address} autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="portable.example.com" {@attach focus} />
+        <button class="primary" disabled={action.busy || !address.trim()}>{action.busy ? "Checking…" : "Use it"}</button>
+        <button type="button" onclick={cancel}>Cancel</button>
+      </div>
+      <p class="small muted">Do this on each computer before you connect them. <a href="https://github.com/useportable/portable-cloud#run-your-own" target="_blank" rel="noopener noreferrer">How to run your own</a></p>
+    </form>
+  {:else if sync && !entering && !sync.invite}
+    {#if sync.server || !others.length}
+      <div class="server">
+        <p class="small muted">Your computers find each other through {sync.server ? `your server, ${sync.server}` : "Portable's server"}.</p>
+        {#if others.length}
+          <!-- They would lose each other. -->
+        {:else if sync.server}
+          <button class="quiet" disabled={action.busy} onclick={() => act(() => api.useServer(""))}>Use Portable's</button>
+        {:else}
+          <button class="quiet" onclick={() => (choosing = true)}>Use my own server</button>
+        {/if}
+      </div>
+    {/if}
   {/if}
 </section>
 
@@ -112,6 +147,8 @@
   .rows > li { padding: 14px 0; }
   .about { display: grid; gap: 2px; }
   .invite, form { display: grid; gap: 10px; }
+  .server { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+  .row + form { margin-top: 20px; }
   .code { font: 600 22px/1.4 var(--mono); letter-spacing: 0.04em; user-select: all; }
-  #code { max-width: 220px; }
+  #code, #server { max-width: 220px; }
 </style>

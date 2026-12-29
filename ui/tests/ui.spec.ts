@@ -645,4 +645,12 @@ test("shows a code for adding a computer", async ({ page, portable }) => {
   await page.getByLabel("Code from your other computer").fill("nope");
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByRole("alert")).toContainText("12 letters and digits");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: "Use my own server" }).click();
+  await page.getByLabel("Your server's address").fill("http://example.com");
+  await page.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByRole("alert")).toContainText("looks like portable.example.com");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("alert")).toBeHidden();
 });

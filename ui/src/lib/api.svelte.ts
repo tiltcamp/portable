@@ -199,6 +199,8 @@ export interface Sync {
   computers: Computer[];
   /** A code on show for adding one. */
   invite: { code: string; seconds: number } | null;
+  /** The user's own server, if they don't use Portable's. */
+  server: string | null;
   /** Whether another computer removed this one. */
   removed: boolean;
 }
@@ -314,6 +316,7 @@ export const api = {
   joinComputer: (code: string) => call<Sync>("sync/join", { code }),
   removeComputer: (computer: string) => call<Sync>("sync/remove", { computer }),
   leaveComputers: () => call<Sync>("sync/leave"),
+  useServer: (address: string) => call<Sync>("sync/use_server", { address }),
   dreaming: () => call<Dreaming>("dream/status"),
   automatic: (automatic: boolean) => call<Dreaming>("dream/configure", { automatic }),
   dream: () => call<Dreaming>("dream/start"),

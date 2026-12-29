@@ -90,6 +90,36 @@ pub static OPERATIONS: &[Operation] = &[
         }
     ),
     op!(
+        "sync.use_server",
+        Address,
+        Admin,
+        [],
+        "Meet the user's other computers through their own server, or with no address, Portable's.",
+        async |p, i| {
+            let server = own_server(&i.address)?;
+            // They would no longer find each other.
+            if !p.store.computers()?.is_empty() {
+                return Err(Error::Invalid(
+                    "computers find each other through the server, so choose it before adding any. \
+                     To change it now, stop syncing first"
+                        .into(),
+                ));
+            }
+            if let Some(server) = &server {
+                link::try_server(&p, server).await?;
+            }
+            if let Some(old) = p.sync.invite().take() {
+                old.stop();
+            }
+            p.store.update_setting(SETTING, |own: &mut Own| {
+                own.server = server;
+                Ok(())
+            })?;
+            link::close(&p).await;
+            status(&p)?
+        }
+    ),
+    op!(
         "sync.now",
         Nothing,
         Admin,
@@ -145,10 +175,49 @@ struct Computer {
     computer: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Address {
+    /// Such as portable.example.com. Empty for Portable's.
+    address: String,
+}
+
+/// Nothing means Portable's.
+fn own_server(address: &str) -> Result<Option<RelayUrl>> {
+    let address = address.trim();
+    if address.is_empty() {
+        return Ok(None);
+    }
+    let full = match address.contains("://") {
+        true => address.to_string(),
+        false => format!("https://{address}"),
+    };
+    let wrong = || Error::Invalid("an address looks like portable.example.com".into());
+    let url: reqwest::Url = full.parse().map_err(|_| wrong())?;
+    let plain = url.path() == "/" && url.query().is_none() && url.fragment().is_none();
+    let secret = !url.username().is_empty() || url.password().is_some();
+    if url.scheme() != "https" || url.host_str().is_none() || !plain || secret {
+        return Err(wrong());
+    }
+    Ok(Some(url.into()))
+}
+
+/// Where this computer meets the others. Empty means iroh's.
+fn relays(p: &Portable) -> Vec<RelayUrl> {
+    if !p.sync.relays.is_empty() {
+        return p.sync.relays.clone();
+    }
+    let own: Own = p.store.setting(SETTING).unwrap_or_default();
+    own.server.into_iter().collect()
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Own {
     /// What makes it this computer, to the others.
     key: Option<String>,
+    /// The user's own Portable Cloud, to meet at.
+    #[serde(default)]
+    server: Option<RelayUrl>,
 }
 
 fn identity(store: &Store) -> Result<SecretKey> {
@@ -180,7 +249,7 @@ pub struct State {
     removed: Mutex<bool>,
     /// Who is renewing which sign-in, if this computer gives out the turns.
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// Where computers meet. Empty means those of iroh's makers.
+    /// For tests: where computers meet.
     relays: Vec<RelayUrl>,
     /// Held by whoever is sending through a relay.
     pace: tokio::sync::Mutex<()>,
@@ -268,10 +337,12 @@ fn status(p: &Portable) -> Result<Value> {
                     "trouble": trouble.get(&c.id).filter(|_| settled(&c.id)) })
         })
         .collect();
+    let own: Own = p.store.setting(SETTING)?;
     Ok(json!({
         "name": p.sync.name,
         "computers": computers,
         "invite": invite,
+        "server": own.server.as_ref().and_then(|s| Some(s.host_str()?.to_string())),
         "removed": *p.sync.removed.lock().unwrap_or_else(|e| e.into_inner()),
     }))
 }

@@ -85,6 +85,9 @@ pub fn computers(result: &Value, _: &str) {
     if computers.is_empty() {
         println!("This computer doesn't sync with any others.");
     }
+    if let Some(server) = result["server"].as_str() {
+        println!("Your computers meet through {server}.");
+    }
 }
 
 pub fn invite(result: &Value, _: &str) {

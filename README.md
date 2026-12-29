@@ -118,8 +118,9 @@ number they saw. [iroh](https://github.com/n0-computer/iroh) connects them by th
 memory at once, it has two branches, and `memory/storage.rs` picks the same one everywhere.
 Many services accept each renewal of a sign-in only once, so computers take turns to renew one
 (`CredentialStore` in `tools/sign_in.rs`). A tool server that is a program is never shared, since that
-would let one computer decide what runs on another. Still to come, and planned in [docs/cloud.md](docs/cloud.md): our own lookup and relay servers. Until
-then it uses iroh's public ones, which are for development only.
+would let one computer decide what runs on another. Computers meet at a relay: the
+user's own [server](https://github.com/useportable/portable-cloud) if they chose one, or else, until ours
+is running, iroh's public ones, which are for development only.
 
 Two parts are for when Portable itself needs an AI:
 

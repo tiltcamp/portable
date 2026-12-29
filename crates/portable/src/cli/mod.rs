@@ -229,6 +229,11 @@ enum Sync {
     Invite,
     /// Join the computer that shows this code
     Join { code: String },
+    /// Meet through your own server, or without an address, Portable's
+    Server {
+        /// Such as portable.example.com
+        address: Option<String>,
+    },
     /// Stop syncing with a computer; it keeps its memories, but not the sign-ins to tools
     Remove {
         /// Its id from `list`
@@ -526,6 +531,11 @@ impl Sync {
             Sync::List => request("sync/status", json!({}), show::computers),
             Sync::Invite => request("sync/invite", json!({}), show::invite),
             Sync::Join { code } => request("sync/join", json!({ "code": code }), show::computers),
+            Sync::Server { address } => request(
+                "sync/use_server",
+                json!({ "address": address.unwrap_or_default() }),
+                show::computers,
+            ),
             Sync::Remove { computer } => request(
                 "sync/remove",
                 json!({ "computer": computer }),

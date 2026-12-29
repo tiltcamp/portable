@@ -569,3 +569,38 @@ fn a_computer_that_was_offline_looks_for_what_it_missed() {
     assert!(woken(&b, std::time::Duration::from_secs(15)));
     assert!(go(&b));
 }
+
+#[test]
+fn computers_can_meet_at_the_users_own_server() {
+    let (_relay, url) = relay(1 << 20);
+    let [a, b] = apart(&[]);
+    let owner = crate::access::Caller::owner();
+    for wrong in [
+        "http://example.com",
+        "example.com/path",
+        "a b",
+        "https://me:pw@example.com",
+    ] {
+        let input = json!({ "address": wrong });
+        assert!(a.run(&owner, "sync.use_server", input).is_err(), "{wrong}");
+    }
+    for t in [&a, &b] {
+        let chosen = t.owner("sync.use_server", json!({ "address": url.to_string() }));
+        assert_eq!(chosen["server"], "127.0.0.1");
+    }
+    a.add("Tea", "Oolong");
+    let code = a.owner("sync.invite", json!({}))["invite"]["code"].clone();
+    b.owner("sync.join", json!({ "code": code }));
+    go(&a);
+    assert!(go(&b));
+    let list = b.agent("memory.list", json!({}));
+    assert_eq!(list["memories"].as_array().unwrap().len(), 1);
+    // They would lose each other.
+    let input = json!({ "address": "" });
+    assert!(a.run(&owner, "sync.use_server", input).is_err());
+    b.owner("sync.leave", json!({}));
+    assert_eq!(
+        b.owner("sync.use_server", json!({ "address": "" }))["server"],
+        Value::Null
+    );
+}

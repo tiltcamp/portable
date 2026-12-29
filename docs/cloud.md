@@ -65,7 +65,7 @@ goes directly. So:
 - it limits connections and traffic. Portable sends slower than that, so sign-ins aren't held up (built);
 - there are at least two, and Portable moves to another within seconds if one is down (built);
 - Portable remembers where a computer was, so that the next sync can start directly (built);
-- anyone can run their own.
+- anyone can run their own, and choose it in Portable's settings before adding computers (built).
 
 **Adding a computer (built).** One shows a code; you enter it on the other. Both work out a temporary
 key from the code, which is how they find each other. 60 random bits, ten minutes, one use. Any

@@ -3,7 +3,7 @@
 //! Each computer has a key, and iroh connects them by it: directly if it can,
 //! or else through a relay, which only passes on what it can't read.
 
-use super::{identity, log::Batch};
+use super::{identity, log::Batch, relays};
 use crate::{
     error::{Error, Result},
     operation::Portable,
@@ -12,7 +12,8 @@ use crate::{
     tools::{Shared, read_shared, take_shared},
 };
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMode, SecretKey, TransportAddr, Watcher,
+    Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMode, RelayUrl, SecretKey, TransportAddr,
+    Watcher,
     endpoint::{Builder, Connection, ConnectionError, presets},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -170,11 +171,14 @@ pub async fn exchange(
     store.synced(other, &name)
 }
 
-fn builder(p: &Portable, key: SecretKey) -> Builder {
-    let ours = &p.sync.relays;
+fn builder(p: &Portable, key: SecretKey, ours: &[RelayUrl]) -> Builder {
     let builder = match &p.sync.nearby {
         _ if !ours.is_empty() => {
-            let all = ours.iter().map(|url| RelayConfig::new(url.clone(), None));
+            // It also tells computers their own address, on the usual port.
+            let addresses = (!cfg!(test)).then(Default::default);
+            let all = ours
+                .iter()
+                .map(|url| RelayConfig::new(url.clone(), addresses.clone()));
             let builder =
                 Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(all.collect()));
             // Tests have certificates of their own, and are about the relay.
@@ -195,7 +199,32 @@ fn builder(p: &Portable, key: SecretKey) -> Builder {
 }
 
 async fn bind(p: &Portable, key: SecretKey, protocols: &[&[u8]]) -> Result<Endpoint> {
-    let endpoint = builder(p, key)
+    bind_at(p, key, protocols, &relays(p)).await
+}
+
+/// Makes sure that computers can meet at a server.
+pub async fn try_server(p: &Portable, server: &RelayUrl) -> Result<()> {
+    let key = SecretKey::generate();
+    let endpoint = bind_at(p, key, &[JOIN], std::slice::from_ref(server)).await?;
+    let works = timeout(TO_CONNECT, endpoint.online()).await.is_ok();
+    endpoint.close().await;
+    if works {
+        return Ok(());
+    }
+    Err(Error::Invalid(
+        "No Portable Cloud server answered there. Check the address, that it is running, and that \
+         the internet can reach it."
+            .into(),
+    ))
+}
+
+async fn bind_at(
+    p: &Portable,
+    key: SecretKey,
+    protocols: &[&[u8]],
+    at: &[RelayUrl],
+) -> Result<Endpoint> {
+    let endpoint = builder(p, key, at)
         .alpns(protocols.iter().map(|a| a.to_vec()).collect())
         .bind();
     let endpoint = endpoint.await.map_err(problem)?;
@@ -297,7 +326,7 @@ fn listen(p: &Portable, endpoint: &Endpoint) {
 
 /// Every way to reach a key: any of our relays, and where it was last.
 fn whereabouts(p: &Portable, key: EndpointId) -> EndpointAddr {
-    let relays = p.sync.relays.iter().cloned().map(TransportAddr::Relay);
+    let relays = relays(p).into_iter().map(TransportAddr::Relay);
     let last = p.sync.last_seen().get(&key.to_string()).copied();
     EndpointAddr::new(key).with_addrs(relays.chain(last.map(TransportAddr::Ip)))
 }
@@ -592,7 +621,7 @@ pub async fn invite(p: &Portable) -> Result<Invite> {
     let secret = plain(&code)?;
     let meeting = bind(p, meeting_key(&secret), &[JOIN]).await?;
     // Nobody could find it before then, unless they are on the same network.
-    if !p.sync.relays.is_empty() || p.sync.nearby.is_none() {
+    if p.sync.nearby.is_none() {
         let _ = timeout(RELAY_FOUND, meeting.online()).await;
     }
     let invite = Invite {
@@ -672,7 +701,8 @@ pub async fn join(p: &Portable, code: &str) -> Result<()> {
         .map_err(|_| {
             Error::Invalid(
                 "No computer was found with that code. Check the code, that it is still showing, \
-                 and that both computers are online."
+                 that both computers are online, and that they use the same \
+                 server."
                     .into(),
             )
         })?;
