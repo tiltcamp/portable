@@ -86,9 +86,13 @@ computer can remove another. A removed one gets nothing new but keeps what it ha
   everything.
 
 **Sign-ins (built).** Many services accept each renewal of a sign-in only once, and may end it if they
-see an old one again. So computers take turns: get the newest from the others, renew it, and pass it on
-before the next turn. That can fail only if one renewed it, went off before the other came on, and the
-other then needs it. It heals when the first is back, or by signing in once on either. Step 4 removes this too.
+see an old one again. So computers take turns. The newest sign-in travels with the turn, on a connection
+of its own, so a long sync can't hold it up. If a computer that was here a moment ago can't be reached,
+it might be renewing, so the others wait: the app is told to try again in a minute or two. After that,
+the computer counts as off.
+
+What remains: one computer renews, goes off before it can tell the others, and another then needs it.
+It heals when the first is back, or by signing in once on either. Step 4 removes this too.
 
 Computers take turns to dream, and tell each other what has been considered.
 

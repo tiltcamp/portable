@@ -46,6 +46,12 @@ pub struct Shared {
     pass_version: Version,
 }
 
+impl Shared {
+    pub fn is(&self, uid: &str) -> bool {
+        self.uid == uid
+    }
+}
+
 // It holds keys.
 impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

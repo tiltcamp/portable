@@ -9,6 +9,7 @@ use crate::{
     operation::Portable,
     store::Store,
     text::hex,
+    tools::{Shared, read_shared, take_shared},
 };
 use iroh::{
     Endpoint, EndpointId, RelayMode, SecretKey,
@@ -22,16 +23,18 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 /// Goes up when older versions could no longer follow.
-const SYNC: &[u8] = b"portable/sync/1";
+const SYNC: &[u8] = b"portable/sync/2";
 /// Taking turns to renew a sign-in.
-const TURN: &[u8] = b"portable/turn/1";
+const TURN: &[u8] = b"portable/turn/2";
 const JOIN: &[u8] = b"portable/join/1";
 /// Several times the largest batch.
 const LARGEST: u32 = 8 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(30);
 const TO_CONNECT: Duration = Duration::from_secs(10);
 /// When an app is waiting for an answer.
-pub const BRIEFLY: Duration = Duration::from_secs(4);
+pub const BRIEFLY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 4 });
+/// A sign-in is far smaller.
+const LARGEST_PASS: u32 = 256 * 1024;
 const LONGEST_TURN: Duration = Duration::from_secs(60);
 const INVITE: Duration = Duration::from_secs(10 * 60);
 
@@ -208,14 +211,28 @@ async fn answer(p: &Portable, connection: &Connection) -> Result<()> {
             return Ok(());
         }
     }
+    p.sync.missing().remove(&other);
+    #[cfg(test)]
+    if connection.alpn() == SYNC && p.sync.stuck.load(std::sync::atomic::Ordering::Relaxed) {
+        connection.closed().await;
+        return Ok(());
+    }
     let streams = timeout(PATIENCE, connection.accept_bi()).await;
     let (mut to, mut from) = streams.map_err(problem)?.map_err(problem)?;
     if connection.alpn() == TURN {
-        let what: String = read(&mut from, 4096).await?;
-        let _turn = p.sync.slot(&what).lock_owned().await;
-        write(&mut to, &"yours").await?;
+        let ask: Ask = read(&mut from, LARGEST_PASS).await?;
+        let slot = p.sync.slot(&ask.what);
+        let (turn, free) = if ask.turn {
+            (Some(slot.lock_owned().await), true)
+        } else {
+            (None, slot.try_lock().is_ok())
+        };
+        learn(&p.store, &ask.what, ask.newest)?;
+        let newest = read_shared(&p.store.conn(), &ask.what)?;
+        write(&mut to, &Answer { free, newest }).await?;
         // Until they hang up, or seem to have forgotten.
         let _ = timeout(LONGEST_TURN, connection.closed()).await;
+        drop(turn);
         return Ok(());
     }
     let me = identity(&p.store)?.public().to_string();
@@ -226,6 +243,49 @@ async fn answer(p: &Portable, connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// About one sign-in. It has a connection of its own, and brings the newest one
+/// along, so that it never waits for the rest to sync.
+#[derive(Serialize, Deserialize)]
+struct Ask {
+    what: String,
+    /// Whether it wants a turn, or only to compare.
+    turn: bool,
+    newest: Option<Shared>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Answer {
+    /// Nobody has a turn from this computer, other than whoever asked for one.
+    free: bool,
+    newest: Option<Shared>,
+}
+
+/// Keeps what another computer has, if it is newer.
+fn learn(store: &Store, what: &str, newest: Option<Shared>) -> Result<()> {
+    match newest {
+        Some(newest) if newest.is(what) => store.write(|tx| take_shared(tx, newest)),
+        Some(_) => Err(Error::Failed("the other computer mixed up sign-ins".into())),
+        None => Ok(()),
+    }
+}
+
+/// Notes since when a computer can't be reached.
+async fn connect(p: &Portable, other: &str, to: &[u8], within: Duration) -> Result<Connection> {
+    let id: EndpointId = super::log::check_computer(other)?;
+    let endpoint = endpoint(p).await?;
+    match timeout(within, endpoint.connect(id, to)).await {
+        Ok(Ok(connection)) => {
+            p.sync.missing().remove(other);
+            Ok(connection)
+        }
+        _ => {
+            let now = std::time::Instant::now();
+            p.sync.missing().entry(other.into()).or_insert(now);
+            Err(Error::Failed("it can't be reached".into()))
+        }
+    }
+}
+
 pub enum Call {
     Synced,
     /// The other computer says this one was removed.
@@ -234,13 +294,8 @@ pub enum Call {
 
 /// Brings this computer level with one of the others.
 pub async fn call(p: &Portable, other: &str) -> Result<Call> {
-    let id: EndpointId = super::log::check_computer(other)?;
-    let endpoint = endpoint(p).await?;
-    let connection = timeout(TO_CONNECT, endpoint.connect(id, SYNC)).await;
-    let connection = connection
-        .map_err(|_| Error::Failed("it can't be reached".into()))?
-        .map_err(|_| Error::Failed("it can't be reached".into()))?;
-    let me = endpoint.id().to_string();
+    let connection = connect(p, other, SYNC, TO_CONNECT).await?;
+    let me = identity(&p.store)?.public().to_string();
     let result = async {
         let (mut to, mut from) = connection.open_bi().await.map_err(problem)?;
         exchange(&p.store, &me, &p.sync.name, other, &mut to, &mut from).await
@@ -273,18 +328,44 @@ impl Drop for Turn {
     }
 }
 
+/// Asks another computer about a sign-in. Both have the newest one afterwards.
+/// Nothing if it doesn't count this one among the user's computers.
+async fn ask(p: &Portable, other: &str, what: &str, turn: bool) -> Result<Option<(Turn, bool)>> {
+    let connection = connect(p, other, TURN, BRIEFLY).await?;
+    // Hangs up when dropped, whatever happens.
+    let held = Turn::There(connection.clone());
+    let asking = async {
+        let newest = read_shared(&p.store.conn(), what)?;
+        let what = what.to_string();
+        let (mut to, mut from) = connection.open_bi().await.map_err(problem)?;
+        write(&mut to, &Ask { what, turn, newest }).await?;
+        read::<Answer>(&mut from, LARGEST_PASS).await
+    };
+    match asking.await {
+        Ok(answer) => {
+            learn(&p.store, what, answer.newest)?;
+            Ok(Some((held, answer.free)))
+        }
+        Err(e) => match connection.close_reason() {
+            Some(ConnectionError::ApplicationClosed(why))
+                if [REMOVED.into(), UNKNOWN.into()].contains(&why.error_code) =>
+            {
+                Ok(None)
+            }
+            _ => Err(e),
+        },
+    }
+}
+
 /// Waits for a turn that another computer gives out.
-pub async fn turn(p: &Portable, other: &str, what: &str) -> Result<Turn> {
-    let id = super::log::check_computer(other)?;
-    let endpoint = endpoint(p).await?;
-    let connection = timeout(BRIEFLY, endpoint.connect(id, TURN)).await;
-    let connection = connection.map_err(problem)?.map_err(problem)?;
-    let turn = Turn::There(connection.clone());
-    let (mut to, mut from) = connection.open_bi().await.map_err(problem)?;
-    write(&mut to, &what).await?;
-    read::<String>(&mut from, 4096).await?;
-    // The streams end here, but the turn lasts as long as the connection.
-    Ok(turn)
+pub async fn turn(p: &Portable, other: &str, what: &str) -> Result<Option<Turn>> {
+    Ok(ask(p, other, what, true).await?.map(|(turn, _)| turn))
+}
+
+/// Makes sure that both have the newest one. False if someone has a turn there.
+pub async fn compare(p: &Portable, other: &str, what: &str) -> Result<bool> {
+    let asked = timeout(BRIEFLY, ask(p, other, what, false)).await;
+    Ok(asked.map_err(problem)??.is_none_or(|(_, free)| free))
 }
 
 /// Letters and digits that can't be mistaken for each other.

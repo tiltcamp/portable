@@ -282,12 +282,23 @@ fn another_computer_cannot_choose_what_runs_here() {
     assert_eq!(tools(&a), json!([]));
 }
 
-/// The server in this one takes each pass only once to renew it, as many do.
-#[test]
-fn a_sign_in_works_on_every_computer() {
-    let sample = Sample::start(&[]);
-    let url = &*sample.url;
+async fn forecast(t: &Test) -> String {
+    let request = json!({ "name": "weather__forecast", "arguments": { "place": "Leith" } });
+    let request = serde_json::from_value(request).unwrap();
+    let owner = crate::operation::testing::agent("Agent");
+    let result = crate::tools::call(&t.portable, &owner, request).await;
+    json!(result.unwrap()).to_string()
+}
 
+fn works(t: &Test) {
+    let said = wait(forecast(t));
+    assert!(said.contains("light rain"), "{said}");
+}
+
+/// Two computers, signed in to a server that takes each pass only once to
+/// renew it, as many do.
+fn signed_in(sample: &Sample) -> [Test; 2] {
+    let url = &*sample.url;
     let [a, b] = nearby();
     let code = a.owner("sync.invite", json!({}))["invite"]["code"].clone();
     b.owner("sync.join", json!({ "code": code }));
@@ -302,23 +313,64 @@ fn a_sign_in_works_on_every_computer() {
     level();
     wait(crate::tools::catch_up(&b.portable)).unwrap();
     assert_eq!(tools(&b)[0]["tools"].as_array().unwrap().len(), 3);
+    [a, b]
+}
 
-    let forecast = async |t: &Test| {
-        let request = json!({ "name": "weather__forecast", "arguments": { "place": "Leith" } });
-        let request = serde_json::from_value(request).unwrap();
-        let owner = crate::operation::testing::agent("Agent");
-        let result = crate::tools::call(&t.portable, &owner, request).await;
-        let result = json!(result.unwrap());
-        assert!(result.to_string().contains("light rain"), "{result}");
-    };
+fn expire(sample: &Sample) {
+    get(&sample.url.replace("/mcp", "/expire"));
+}
+
+#[test]
+fn a_sign_in_works_on_every_computer() {
+    let sample = Sample::start(&[]);
+    let [a, b] = signed_in(&sample);
     // One after the other, and then both at once.
     for t in [&a, &b, &a] {
-        get(&url.replace("/mcp", "/expire"));
-        wait(forecast(t));
+        expire(&sample);
+        works(t);
     }
     for _ in 0..3 {
-        get(&url.replace("/mcp", "/expire"));
-        wait(async { futures::join!(forecast(&a), forecast(&b)) });
+        expire(&sample);
+        let both = wait(async { futures::join!(forecast(&a), forecast(&b)) });
+        assert!(both.0.contains("light rain"), "{}", both.0);
+        assert!(both.1.contains("light rain"), "{}", both.1);
+    }
+}
+
+#[test]
+fn sign_ins_do_not_wait_for_a_long_sync() {
+    let sample = Sample::start(&[]);
+    let [a, b] = signed_in(&sample);
+    for t in [&a, &b] {
+        let stuck = &t.portable.sync.stuck;
+        stuck.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    for t in [&a, &b, &b, &a, &b] {
+        expire(&sample);
+        works(t);
+    }
+}
+
+#[test]
+fn a_sign_in_is_not_renewed_while_another_computer_might_be_doing_it() {
+    let sample = Sample::start(&[]);
+    let [a, b] = signed_in(&sample);
+    // Whichever of them gives out the turns.
+    for (gone, here) in [(&a, &b), (&b, &a)] {
+        wait(link::close(&gone.portable));
+        expire(&sample);
+        let said = wait(forecast(here));
+        assert!(said.contains("Try again in a minute"), "{said}");
+        assert_ne!(tools(here)[0]["signed_out"], true);
+        // Once it has been gone for long enough, it must be off.
+        let long_ago = std::time::Instant::now().checked_sub(super::SURELY_OFF * 2);
+        let missing = &here.portable.sync;
+        missing.missing().insert(id(gone), long_ago.unwrap());
+        works(here);
+        // It comes back with an old one, and gets the new one in time.
+        expire(&sample);
+        works(gone);
+        works(here);
     }
 }
 

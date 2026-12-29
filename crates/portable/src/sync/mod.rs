@@ -21,13 +21,18 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, MutexGuard},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::Notify;
 
 const SETTING: &str = "sync";
 /// In case a change was missed, such as while asleep.
 const EVERY: Duration = Duration::from_secs(5 * 60);
+/// How long a computer that was here has to be missing.
+const SURELY_OFF: Duration = Duration::from_secs(2 * 60);
+/// While an app waits to use a sign-in.
+const KEEP_TRYING: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+const AGAIN: Duration = Duration::from_millis(500);
 
 pub static OPERATIONS: &[Operation] = &[
     op!(
@@ -167,12 +172,17 @@ pub struct State {
     invite: Mutex<Option<Invite>>,
     /// Why the last try with a computer failed.
     trouble: Mutex<BTreeMap<String, String>>,
+    /// Since when a computer can't be reached.
+    missing: Mutex<HashMap<String, Instant>>,
     /// Whether another computer removed this one.
     removed: Mutex<bool>,
     /// Who is renewing which sign-in, if this computer gives out the turns.
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// For tests: where the others are, instead of asking on the internet.
     nearby: Option<MemoryLookup>,
+    /// For tests: as if syncing took forever.
+    #[cfg(test)]
+    stuck: std::sync::atomic::AtomicBool,
 }
 
 pub type Running = Arc<State>;
@@ -188,9 +198,12 @@ impl Default for State {
             endpoint: Default::default(),
             invite: Default::default(),
             trouble: Default::default(),
+            missing: Default::default(),
             removed: Default::default(),
             turns: Default::default(),
             nearby: None,
+            #[cfg(test)]
+            stuck: Default::default(),
         }
     }
 }
@@ -203,6 +216,10 @@ impl State {
 
     fn invite(&self) -> MutexGuard<'_, Option<Invite>> {
         self.invite.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn missing(&self) -> MutexGuard<'_, HashMap<String, Instant>> {
+        self.missing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn trouble(&self) -> MutexGuard<'_, BTreeMap<String, String>> {
@@ -250,6 +267,7 @@ async fn forget(p: &Portable) -> Result<()> {
         Ok(())
     })?;
     p.sync.trouble().clear();
+    p.sync.missing().clear();
     Ok(())
 }
 
@@ -279,47 +297,93 @@ async fn round(p: &Portable) -> Result<bool> {
     Ok(all)
 }
 
-/// The others that answered the last time, so that nobody waits for one that is off.
-fn reachable(p: &Portable) -> Vec<String> {
-    let computers = p.store.computers().unwrap_or_default();
-    let trouble = p.sync.trouble();
-    let fine = computers
-        .into_iter()
-        .filter(|c| c.synced_at.is_some() && !trouble.contains_key(&c.id));
-    fine.map(|c| c.id).collect()
+/// Whether to go on without a computer that didn't answer. One that was here a
+/// moment ago may only have a bad connection, and could be renewing something.
+fn off(p: &Portable, computer: &str) -> Result<bool> {
+    let missing = p.sync.missing().get(computer).copied();
+    let Some(since) = missing else {
+        return Ok(false);
+    };
+    Ok(since.elapsed() > SURELY_OFF || !p.store.synced_lately(computer)?)
 }
 
-/// Brings the others that are on level with this one, now rather than soon.
-pub async fn pass_on(p: &Portable) {
-    let others = reachable(p);
-    let calls = others
-        .iter()
-        .map(|c| tokio::time::timeout(link::BRIEFLY, link::call(p, c)));
-    futures::future::join_all(calls).await;
+/// The others that sign-ins are shared with, in the order that they give turns.
+fn others(p: &Portable) -> Result<Vec<String>> {
+    let computers = p.store.computers()?.into_iter();
+    let mut others: Vec<_> = computers
+        .filter(|c| c.synced_at.is_some())
+        .map(|c| c.id)
+        .collect();
+    others.sort();
+    Ok(others)
+}
+
+/// Gives the others a sign-in that was just renewed, before anyone has a turn.
+pub async fn tell(p: &Portable, what: &str) {
+    let telling = others(p).unwrap_or_default().into_iter().map(async |c| {
+        while link::compare(p, &c, what).await.is_err() && !off(p, &c).unwrap_or(true) {
+            tokio::time::sleep(AGAIN).await;
+        }
+    });
+    // Those that missed it get it when they next sync.
+    let _ = tokio::time::timeout(link::BRIEFLY, futures::future::join_all(telling)).await;
 }
 
 /// A turn at renewing a sign-in, with the newest one in hand. The first of the
-/// computers that are on gives them out.
-pub async fn turn(p: &Portable, what: &str) -> Turn {
-    let mut others = reachable(p);
-    others.sort();
+/// computers that are on gives them out. Services may end a sign-in that is
+/// renewed twice, so if one of them might be doing it, this fails instead.
+pub async fn turn(p: &Portable, what: &str) -> Result<Turn> {
+    let until = Instant::now() + KEEP_TRYING;
+    loop {
+        match try_turn(p, what).await {
+            Err(_) if Instant::now() < until => tokio::time::sleep(AGAIN).await,
+            Err(_) => {
+                return Err(Error::Failed(
+                    "another of your computers may be using this sign-in, and can't be reached \
+                     right now. Try again in a minute or two"
+                        .into(),
+                ));
+            }
+            turn => return turn,
+        }
+    }
+}
+
+async fn try_turn(p: &Portable, what: &str) -> Result<Turn> {
+    let mut others = others(p)?;
     let me = match others.is_empty() {
         true => String::new(),
-        false => identity(&p.store).map_or(String::new(), |k| k.public().to_string()),
+        false => identity(&p.store)?.public().to_string(),
     };
     let mut turn = None;
     for other in others.iter().filter(|o| **o < me) {
-        turn = link::turn(p, other, what).await.ok();
-        if turn.is_some() {
-            break;
+        match link::turn(p, other, what).await {
+            Ok(None) => {}
+            Ok(given) => {
+                turn = given.map(|t| (other.clone(), t));
+                break;
+            }
+            Err(_) if off(p, other)? => {}
+            Err(e) => return Err(e),
         }
     }
     let turn = match turn {
-        Some(turn) => turn,
+        Some((giver, turn)) => {
+            others.retain(|o| *o != giver);
+            turn
+        }
         None => Turn::Here(p.sync.slot(what).lock_owned().await),
     };
-    pass_on(p).await;
-    turn
+    let comparing = others
+        .iter()
+        .map(async |o| match link::compare(p, o, what).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::Failed("another computer has a turn".into())),
+            Err(_) if off(p, o)? => Ok(()),
+            Err(e) => Err(e),
+        });
+    futures::future::try_join_all(comparing).await?;
+    Ok(turn)
 }
 
 /// Whether this computer should wait longer before dreaming, so that two don't

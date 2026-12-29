@@ -341,6 +341,14 @@ impl Store {
         Ok(self.conn().query_row(sql, [id], |r| r.get(0)).optional()?)
     }
 
+    /// Whether a computer was in touch in the last quarter of an hour.
+    pub fn synced_lately(&self, computer: &str) -> Result<bool> {
+        let sql = "SELECT julianday('now') - julianday(synced_at) < 15.0 / 1440
+                   FROM computers WHERE id = ?1";
+        let lately = self.conn().query_row(sql, [computer], |r| r.get(0));
+        Ok(lately.optional()?.flatten().unwrap_or(false))
+    }
+
     pub fn seen(&self, computer: &str) -> Result<i64> {
         let sql = "SELECT seen FROM computers WHERE id = ?1";
         Ok(self.conn().query_row(sql, [computer], |r| r.get(0))?)

@@ -235,7 +235,9 @@ impl CredentialStore for Kept {
     async fn save(&self, credentials: StoredCredentials) -> std::result::Result<(), AuthError> {
         self.set(Some(credentials))?;
         // Before anyone else has a turn.
-        sync::pass_on(&self.p).await;
+        if let Some(uid) = self.uid()? {
+            sync::tell(&self.p, &uid).await;
+        }
         Ok(())
     }
 
@@ -246,16 +248,21 @@ impl CredentialStore for Kept {
     async fn acquire_refresh_guard(
         &self,
     ) -> std::result::Result<Option<CredentialRefreshGuard>, AuthError> {
-        let mut servers = Servers::load(&self.p.store).map_err(broken)?;
-        let Ok(server) = servers.get(&self.id) else {
+        let Some(uid) = self.uid()? else {
             return Ok(None);
         };
-        let turn = sync::turn(&self.p, &server.uid).await;
+        let turn = sync::turn(&self.p, &uid).await.map_err(broken)?;
         Ok(Some(CredentialRefreshGuard::new(turn)))
     }
 }
 
 impl Kept {
+    /// What the other computers know the server as, unless it was removed.
+    fn uid(&self) -> std::result::Result<Option<String>, AuthError> {
+        let mut servers = Servers::load(&self.p.store).map_err(broken)?;
+        Ok(servers.get(&self.id).ok().map(|s| s.uid.clone()))
+    }
+
     fn set(&self, credentials: Option<StoredCredentials>) -> std::result::Result<(), AuthError> {
         update(&self.p.store, |servers| {
             // It may have been removed meanwhile.
