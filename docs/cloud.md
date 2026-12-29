@@ -22,6 +22,8 @@ Private is the default. Always on is a choice, and says what it changes.
   sync and the computer's end of forwarding.
 - **The server** (its own repo, FSL-1.1-ALv2, so each version becomes Apache-2.0 after two years)
   is one program, in Rust like the app. The same program runs ours and everyone else's.
+- **One file to run.** Every component is in it and on by default, and each can be switched off. It
+  uses SQLite, or Postgres if you choose. Nothing else has to run beside it.
 
 Self-hosting: run the server, then give Portable its address under "Use my own server", which also
 links to the repo and its setup steps. It starts with one person, who can invite others. It does not
@@ -49,22 +51,18 @@ year. Making your own app stays available.
 ## 2. Sync
 
 **Connecting.** [iroh](https://github.com/n0-computer/iroh) connects each computer to another by its
-key, directly where possible. Two small services help, both open source, and part of our server:
-
-- *Lookup*: where to find the computer with this key.
-- *Relay*, for when a direct connection is impossible. iroh says about 9 in 10 network conditions
-  allow a direct one. The relay passes on encrypted data that it can't read.
-
-They see which computers connect, their network addresses, when, and how much is sent. Portable uses
-iroh's public ones for now. Those are for development only, so we run our own before a release.
+key, directly where possible. They meet at a *relay*, which also passes on encrypted data where a
+direct connection is impossible. It can't read that data. It sees which computers connect, their network
+addresses, when, and how much is sent. It is iroh's own relay, built into our server. Portable uses
+iroh's public one for now, which is for development only, so we run our own before a release.
 
 **Keeping the relay small.** Every computer that syncs stays in touch with a relay, even if its data
-goes directly, so what counts is how many there are more than how much they send. So:
+goes directly. So:
 
 - a computer with no others never contacts one (built);
-- only memories go through it, not files or forwarding, which have their own limits;
-- the relay limits how much each computer sends, and only sync slows down when it is reached;
-- a release gets its relay's address from us, so it can move, be split up or be limited without an update;
+- only sync goes through it, not files or forwarding, which have their own limits;
+- it limits connections and traffic, without holding up sign-ins;
+- there are at least two, and Portable moves to another if one is down;
 - anyone can run their own.
 
 **Adding a computer (built).** One shows a code; you enter it on the other. Both work out a temporary
