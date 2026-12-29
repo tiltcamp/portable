@@ -169,6 +169,59 @@ pub mod testing {
         pub dir: tempfile::TempDir,
     }
 
+    pub fn get(url: &str) -> String {
+        let mut answer = ureq::get(url).call().unwrap();
+        answer.body_mut().read_to_string().unwrap()
+    }
+
+    /// The sample tool server, for those who sign in. It stops when the test
+    /// ends, however it ends.
+    pub struct Sample {
+        program: std::process::Child,
+        pub url: String,
+    }
+
+    impl Sample {
+        pub fn start(options: &[&str]) -> Self {
+            #[allow(deprecated, reason = "the same as the server")]
+            let ring = rustls::crypto::ring::default_provider();
+            let _ = ring.install_default();
+            let script = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../scripts/sample-tools.mjs"
+            );
+            let program = std::process::Command::new("node")
+                .args([script, "--web", "0"])
+                .args(options)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("node, from mise");
+            let mut sample = Self {
+                program,
+                url: String::new(),
+            };
+            let mut said = std::io::BufReader::new(sample.program.stdout.take().unwrap());
+            std::io::BufRead::read_line(&mut said, &mut sample.url).unwrap();
+            sample.url.truncate(sample.url.trim_end().len());
+            sample
+        }
+
+        /// Allows it on the server's page. What the browser comes back with.
+        pub fn allow(&self, sign_in_url: &str) -> String {
+            let page = get(sign_in_url);
+            let back = page.split("href=\"").nth(1).unwrap();
+            let back = back.split('"').next().unwrap().replace("&amp;", "&");
+            back.split_once('?').unwrap().1.into()
+        }
+    }
+
+    impl Drop for Sample {
+        fn drop(&mut self) {
+            let _ = self.program.kill();
+            let _ = self.program.wait();
+        }
+    }
+
     pub fn agent(name: &str) -> Caller {
         Caller {
             id: name.into(),

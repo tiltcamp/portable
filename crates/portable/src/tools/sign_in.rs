@@ -20,6 +20,10 @@ use std::{
 
 /// Where browsers come back to.
 pub const PATH: &str = "/signed-in";
+/// The public page that says who Portable is, `site/oauth/client.json`. Services
+/// that let in apps by such a page know Portable by this address, so it can
+/// never change.
+const ID_PAGE: &str = "https://useportable.app/oauth/client.json";
 /// Long enough to find a password, or make an account.
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 type Result<T> = std::result::Result<T, String>;
@@ -82,6 +86,8 @@ pub async fn prepare(
         let mut manager = AuthorizationManager::new(address).await?;
         manager.set_credential_store(received.clone());
         let found = manager.resolve_metadata_from_challenge(challenge).await?;
+        let pages = "client_id_metadata_document_supported";
+        let reads_pages = found.metadata.additional_fields.get(pages) == Some(&true.into());
         manager.set_metadata(found.metadata);
         // Some list everything there is, which is more than they need.
         let enough = known().into_iter().find(|k| k.url == address);
@@ -99,7 +105,15 @@ pub async fn prepare(
             }
             None => {
                 let name = "Portable";
-                manager.register_client(name, &back(p), &scopes).await?
+                match manager.register_client(name, &back(p), &scopes).await {
+                    // Second, as it needs our website to be up.
+                    Err(AuthError::RegistrationFailed(_)) if reads_pages => {
+                        let us = OAuthClientConfig::new(ID_PAGE, back(p));
+                        manager.configure_client(us.clone())?;
+                        us
+                    }
+                    us => us?,
+                }
             }
         };
         let mut url = manager.get_authorization_url(&scopes).await?;

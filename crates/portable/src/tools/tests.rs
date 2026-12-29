@@ -380,3 +380,23 @@ fn an_app_made_once_does_for_the_whole_company() {
     assert!(own("Asana").is_err());
     assert!(own("Notion").unwrap().is_none());
 }
+
+/// The sample reads the page we publish, and checks it as a strict one would.
+#[test]
+fn services_that_refuse_new_apps_are_shown_the_id_page() {
+    use crate::operation::testing::{Sample, get, wait};
+    let sample = Sample::start(&["--id-page"]);
+    let mut t = Test::new();
+    t.portable.port = crate::cli::DEFAULT_PORT;
+    let added = t.owner("tool.add", json!({ "what": sample.url, "name": "Weather" }));
+    let query = sample.allow(added["sign_in_url"].as_str().unwrap());
+    assert!(wait(super::finish_sign_in(&t.portable, &query)));
+    // It counts as the same app when the sign-in is renewed, too.
+    get(&sample.url.replace("/mcp", "/expire"));
+    t.owner("tool.refresh", json!({ "server": "weather" }));
+    let list = t.owner("tool.list", json!({}));
+    assert_eq!(list["servers"][0]["tools"].as_array().unwrap().len(), 3);
+    assert_eq!(list["servers"][0]["error"], json!(null));
+    let refreshes = get(&sample.url.replace("/mcp", "/expire"));
+    assert_eq!(refreshes, r#"{"refreshes":1}"#);
+}

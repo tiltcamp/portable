@@ -1,5 +1,5 @@
 use super::{State, identity, link, log, round};
-use crate::operation::testing::{Test, wait};
+use crate::operation::testing::{Sample, Test, get, wait};
 use iroh::address_lookup::memory::MemoryLookup;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -282,40 +282,11 @@ fn another_computer_cannot_choose_what_runs_here() {
     assert_eq!(tools(&a), json!([]));
 }
 
-/// Stops the program when a test ends, however it ends.
-struct Stopped(std::process::Child);
-
-impl Drop for Stopped {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 /// The server in this one takes each pass only once to renew it, as many do.
 #[test]
 fn a_sign_in_works_on_every_computer() {
-    #[allow(deprecated, reason = "the same as the server")]
-    let ring = rustls::crypto::ring::default_provider();
-    let _ = ring.install_default();
-    let script = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../scripts/sample-tools.mjs"
-    );
-    let sample = std::process::Command::new("node")
-        .args([script, "--web", "0"])
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .expect("node, from mise");
-    let mut sample = Stopped(sample);
-    let mut url = String::new();
-    let mut said = std::io::BufReader::new(sample.0.stdout.take().unwrap());
-    std::io::BufRead::read_line(&mut said, &mut url).unwrap();
-    let url = url.trim();
-    let get = |url: &str| {
-        let mut answer = ureq::get(url).call().unwrap();
-        answer.body_mut().read_to_string().unwrap()
-    };
+    let sample = Sample::start(&[]);
+    let url = &*sample.url;
 
     let [a, b] = nearby();
     let code = a.owner("sync.invite", json!({}))["invite"]["code"].clone();
@@ -326,10 +297,7 @@ fn a_sign_in_works_on_every_computer() {
     };
     level();
     let added = a.owner("tool.add", json!({ "what": url, "name": "Weather" }));
-    let page = get(added["sign_in_url"].as_str().unwrap());
-    let back = page.split("href=\"").nth(1).unwrap();
-    let back = back.split('"').next().unwrap().replace("&amp;", "&");
-    let query = back.split_once('?').unwrap().1;
+    let query = &sample.allow(added["sign_in_url"].as_str().unwrap());
     assert!(wait(crate::tools::finish_sign_in(&a.portable, query)));
     level();
     wait(crate::tools::catch_up(&b.portable)).unwrap();
