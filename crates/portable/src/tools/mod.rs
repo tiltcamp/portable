@@ -14,8 +14,8 @@ mod tests;
 pub use activity::close as close_activity;
 pub use connection::{Running, stop_unused};
 pub use shared::{
-    Shared, catch_up, prepare as prepare_shared, read as read_shared, take as take_shared,
-    take_removal,
+    Shared, catch_up, leave as leave_shared, prepare as prepare_shared, read as read_shared,
+    take as take_shared, take_removal,
 };
 pub use sign_in::{PATH as SIGNED_IN, finish as finish_sign_in};
 

@@ -67,7 +67,8 @@ goes directly. So:
 
 **Adding a computer (built).** One shows a code; you enter it on the other. Both work out a temporary
 key from the code, which is how they find each other. 60 random bits, ten minutes, one use. Any
-computer can remove another. A removed one gets nothing new but keeps what it has.
+computer can remove another. A removed one gets nothing new. It keeps memories, but lets go of the sign-ins to tools,
+since renewing one there would end it for the others.
 
 **What syncs**
 

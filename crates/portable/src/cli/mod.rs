@@ -229,12 +229,12 @@ enum Sync {
     Invite,
     /// Join the computer that shows this code
     Join { code: String },
-    /// Stop syncing with a computer; it keeps what it has
+    /// Stop syncing with a computer; it keeps its memories, but not the sign-ins to tools
     Remove {
         /// Its id from `list`
         computer: String,
     },
-    /// Stop syncing this computer; it keeps what it has
+    /// Stop syncing this computer; it keeps its memories, but not the sign-ins to tools
     Leave,
 }
 

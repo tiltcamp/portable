@@ -103,7 +103,7 @@ pub static OPERATIONS: &[Operation] = &[
         Computer,
         Admin,
         [destructive],
-        "Stop syncing with a computer, on all of the others too. It keeps what it has.",
+        "Stop syncing with a computer, on all of the others too. It keeps its memories, but not the sign-ins to tools.",
         |p, caller, i| {
             if p.store.computer_known(&i.computer)? != Some(true) {
                 return Err(Error::NotFound("computer".into()));
@@ -118,7 +118,7 @@ pub static OPERATIONS: &[Operation] = &[
         Nothing,
         Admin,
         [destructive],
-        "Stop syncing this computer. It keeps what it has.",
+        "Stop syncing this computer. It keeps its memories, but not the sign-ins to tools.",
         async |p, _i| {
             let me = identity(&p.store)?.public().to_string();
             p.store.write(|tx| log::remove_computer(tx, &me))?;
@@ -261,6 +261,9 @@ fn status(p: &Portable) -> Result<Value> {
 /// Stops being one of several, with a new key in case it ever joins again.
 async fn forget(p: &Portable) -> Result<()> {
     link::close(p).await;
+    if !p.store.computers()?.is_empty() {
+        tools::leave_shared(p).await?;
+    }
     p.store.forget_computers()?;
     p.store.update_setting(SETTING, |own: &mut Own| {
         own.key = None;

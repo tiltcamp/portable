@@ -150,8 +150,9 @@ memory requires the revision you read, so two agents can't silently overwrite ea
 - Syncing is off until you add another computer. What computers send each other is encrypted from one to the
   other. The servers that help them connect can't read it, but see their network addresses, and when and
   how much they send. A code to join lasts ten minutes and works once. A computer you remove gets
-  nothing new, but keeps what it has, including your sign-ins to tools. If it was lost or stolen, also
-  sign Portable out on each service's own website.
+  nothing new, and lets go of your sign-ins to tools when it next hears from another. It keeps your
+  memories, and any keys you gave to tools. If it was lost or stolen, also sign Portable out on each
+  service's own website, and replace those keys.
 - Memories are written by AI, so the web UI treats their text as untrusted: no HTML, no
   images, no connections to other sites.
 - Dreaming sends your memories to an AI app on this computer, and so to the company behind it, unless

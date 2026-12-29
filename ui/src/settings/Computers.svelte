@@ -91,7 +91,7 @@
 {#if removing}
   <Confirm
     title="Remove {removing.name}?"
-    detail="It stops syncing with all of your computers, but keeps the memories and tool sign-ins it already has. If you've lost it, also sign Portable out on each service's own website."
+    detail="It stops syncing with all of your computers, and lets go of the sign-ins to your tools when it's next online. It keeps your memories. If you've lost it, also sign Portable out on each service's own website."
     action="Remove"
     run={() => act(() => api.removeComputer(removing!.id))}
     close={() => (removing = null)}
@@ -100,7 +100,7 @@
 {#if leaving}
   <Confirm
     title="Stop syncing this computer?"
-    detail="It keeps its memories and tools. To sync again, you'd need a new code."
+    detail="It keeps its memories and tools, but you'd have to sign in to those again. To sync again, you'd need a new code."
     action="Stop syncing"
     run={() => act(api.leaveComputers)}
     close={() => (leaving = false)}

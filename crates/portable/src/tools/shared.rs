@@ -134,6 +134,28 @@ pub fn change(store: &Store, change: impl FnOnce(&mut Servers) -> Result<()>) ->
     })
 }
 
+/// Lets go of the sign-ins that the user's other computers go on using. Renewing
+/// one here as well would end it for them.
+pub async fn leave(p: &Portable) -> Result<()> {
+    let mut left = Vec::new();
+    p.store.write(|tx| {
+        let mut servers: Servers = read_setting(tx, SETTING)?;
+        for server in servers.0.iter_mut().filter(|s| s.setup().is_some()) {
+            if server.pass.take().is_some() {
+                server.signed_out = true;
+                left.push(server.id.clone());
+            }
+            // Coming back, it takes theirs, and doesn't sign them out.
+            server.pass_version = Version::default();
+        }
+        write_setting(tx, SETTING, &servers)
+    })?;
+    for id in left {
+        p.tools.stop(&id).await;
+    }
+    Ok(())
+}
+
 /// Servers from before they were shared get what they need for that.
 pub fn prepare(store: &Store) -> Result<()> {
     change(store, |_| Ok(()))

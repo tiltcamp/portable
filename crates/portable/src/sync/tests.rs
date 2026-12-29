@@ -419,3 +419,26 @@ fn computers_join_with_a_code_and_can_be_removed() {
     b.owner("sync.leave", json!({}));
     assert_eq!((names(&a), names(&b)), (vec![], vec![]));
 }
+
+#[test]
+fn a_computer_that_is_removed_lets_go_of_sign_ins() {
+    let sample = Sample::start(&[]);
+    let [a, b] = signed_in(&sample);
+    a.owner("sync.remove", json!({ "computer": id(&b) }));
+    go(&b);
+    assert_eq!(tools(&b)[0]["signed_out"], true);
+    assert!(!wait(forecast(&b)).contains("light rain"));
+    // The one that stays goes on as before, and shares it again.
+    expire(&sample);
+    works(&a);
+    let code = a.owner("sync.invite", json!({}))["invite"]["code"].clone();
+    b.owner("sync.join", json!({ "code": code }));
+    go(&a);
+    assert!(go(&b));
+    works(&a);
+    works(&b);
+    // Leaving is the same.
+    b.owner("sync.leave", json!({}));
+    assert_eq!(tools(&b)[0]["signed_out"], true);
+    works(&a);
+}
