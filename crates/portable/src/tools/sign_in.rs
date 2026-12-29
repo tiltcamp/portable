@@ -20,10 +20,10 @@ use std::{
 
 /// Where browsers come back to.
 pub const PATH: &str = "/signed-in";
-/// The public page that says who Portable is, `site/oauth/client.json`. Services
+/// The public page that says who Portable is, `sites/id`. Services
 /// that let in apps by such a page know Portable by this address, so it can
 /// never change.
-const ID_PAGE: &str = "https://useportable.app/oauth/client.json";
+const ID_PAGE: &str = "https://id.useportable.app/client.json";
 /// Long enough to find a password, or make an account.
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 type Result<T> = std::result::Result<T, String>;

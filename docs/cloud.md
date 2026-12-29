@@ -34,7 +34,7 @@ Three kinds of service, from least to most involvement:
 
 - **No server involved.** GitHub's device flow needs only a public ID. Google's desktop apps are
   issued a secret that isn't expected to stay secret. Portable talks to them directly.
-- **An ID page.** A fixed public page describing Portable (`site/oauth/client.json`), for services using
+- **An ID page.** A fixed public page describing Portable (`sites/id`), for services using
   the new MCP standard. Portable shows it only to those that won't register it by themselves, so the
   rest don't depend on our website (built, not published yet).
 - **A secret we hold.** Asana, HubSpot and Slack. Portable sends the sign-in code to our server,

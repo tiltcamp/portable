@@ -76,6 +76,16 @@ depends = ["build:debug"]
 raw = true
 run = "node evals/run.mjs"
 
+[tasks."sites:check"]
+description = "Check that both websites could be published"
+tools = { "npm:cf" = "1.4.0" }
+run = ["cd sites/id && cf deploy ./files --dry-run", "cd sites/home && cf deploy ./files --dry-run"]
+
+[tasks."sites:publish"]
+description = "Publish useportable.app and id.useportable.app; needs `cf auth login`"
+tools = { "npm:cf" = "1.4.0" }
+run = ["cd sites/id && cf deploy ./files", "cd sites/home && cf deploy ./files"]
+
 [tasks."test:keychain"]
 description = "Test against the real OS keychain"
 depends = ["ui"]

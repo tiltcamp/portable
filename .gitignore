@@ -6,3 +6,4 @@ ui/test-results/
 .DS_Store
 crates/desktop/binaries/
 crates/desktop/gen/
+.cloudflare/

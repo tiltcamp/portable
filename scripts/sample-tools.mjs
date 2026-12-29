@@ -2,7 +2,7 @@
 //   node sample-tools.mjs               over standard input
 //   node sample-tools.mjs --web <port>  over HTTP, for those who sign in first
 //   node sample-tools.mjs --web <port> --own-app   and only with an app they made there
-//   node sample-tools.mjs --web <port> --id-page   or only with an ID page, which it reads from site/
+//   node sample-tools.mjs --web <port> --id-page   or only with an ID page, which it reads from sites/id
 import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -33,7 +33,7 @@ function reply(message) {
 function web(port) {
   const codes = new Map();
   const own = process.argv.includes("--own-app");
-  const page = process.argv.includes("--id-page") && JSON.parse(readFileSync(new URL("../site/oauth/client.json", import.meta.url), "utf8"));
+  const page = process.argv.includes("--id-page") && JSON.parse(readFileSync(new URL("../sites/id/files/client.json", import.meta.url), "utf8"));
   const isPage = (id) => id === page.client_id && page.token_endpoint_auth_method === "none";
   let access, refresh, clientSecret = own ? "sample-secret" : undefined, refreshes = 0;
   const server = createServer(async (request, response) => {
