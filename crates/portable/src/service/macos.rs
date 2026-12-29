@@ -38,7 +38,7 @@ pub fn register(service: &Service, arguments: &[String]) -> Result<()> {
   <key>Label</key>
   <string>{}</string>
   <key>AssociatedBundleIdentifiers</key>
-  <string>com.github.tiltcamp.portable.desktop</string>
+  <string>app.useportable.desktop</string>
   <key>ProgramArguments</key>
   <array>
 {command}  </array>

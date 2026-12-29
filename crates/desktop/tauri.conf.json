@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Portable",
   "mainBinaryName": "portable-desktop",
-  "identifier": "com.github.tiltcamp.portable.desktop",
+  "identifier": "app.useportable.desktop",
   "build": {
     "frontendDist": "splash"
   },

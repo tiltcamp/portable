@@ -18,7 +18,7 @@ pub fn default() -> Result<PathBuf> {
     let data = dirs::data_local_dir().context("no user data directory on this system")?;
     // On Windows, `Portable` is where the desktop app's installer puts the app.
     Ok(data.join(if cfg!(windows) {
-        r"TiltCamp\Portable"
+        r"useportable\Portable"
     } else {
         "Portable"
     }))

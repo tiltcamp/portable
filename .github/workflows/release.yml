@@ -198,7 +198,7 @@ jobs:
           app=signed/Portable.app
           # The app holds the very same signed program as the other download.
           sign() {
-            codesign --force --options runtime --identifier com.github.tiltcamp.portable "$@" signed/portable
+            codesign --force --options runtime --identifier app.useportable "$@" signed/portable
             cp signed/portable $app/Contents/MacOS/portable
             codesign --force --options runtime "$@" $app
           }

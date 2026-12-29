@@ -27,7 +27,7 @@ use std::{
 )]
 mod platform;
 
-const NAME: &str = "com.github.tiltcamp.portable";
+const NAME: &str = "app.useportable";
 const LAST_ERROR: &str = "last-error.txt";
 const CHOICES: &str = "service.json";
 /// During an upgrade, everything needed to undo it. It never outlives a

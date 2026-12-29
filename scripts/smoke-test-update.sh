@@ -11,7 +11,7 @@ work=$(mktemp -d)
 export PORTABLE_HOME=$work/data
 fail() { echo "FAILED: $1" >&2; cat "$work/requests" >&2 || true; exit 1; }
 
-id=com.github.tiltcamp.portable.desktop
+id=app.useportable.desktop
 case $(uname) in
   Darwin) settings="$HOME/Library/Application Support/$id" program=$folder/portable-desktop ;;
   *) settings=$(cygpath "$APPDATA")/$id program=$folder/portable-desktop.exe ;;

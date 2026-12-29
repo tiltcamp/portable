@@ -43,7 +43,7 @@ if (mode === "--") {
   // Otherwise the app would install a background service.
   if (!existsSync(program) || !running()) throw new Error("start `mise run dev` first");
   // Its own identity, so that it can be open beside the real app.
-  env.TAURI_CONFIG = JSON.stringify({ identifier: "com.github.tiltcamp.portable.dev" });
+  env.TAURI_CONFIG = JSON.stringify({ identifier: "app.useportable.dev" });
   // Its own folder too, or it would rebuild each time the other identity had been built.
   const folder = join(root, "target/dev-app");
   if (!cargo("-p", "portable-desktop", "--target-dir", folder)) process.exit(1);
